@@ -28,9 +28,7 @@ struct MenuBarPanelView: View {
                 ) {
                     openDashboard(section: .autoClean)
                 }
-                if updater.canUpdateItself {
-                    updateRow
-                }
+                updateRow
             }
 
             Divider()
@@ -115,6 +113,11 @@ private extension MenuBarPanelView {
         case .downloading(let version):
             MenuBarRow(title: "Downloading Update…", detail: "v\(version)", icon: "arrow.down.circle") {}
                 .disabled(true)
+        case .availableToDownload(let version):
+            MenuBarRow(title: "Update Available", detail: "v\(version)", icon: "arrow.down.circle.fill") {
+                NSWorkspace.shared.open(UpdateService.releasesPage)
+            }
+            .help(updater.cannotUpdateReason ?? "")
         case .checking:
             MenuBarRow(title: "Checking for Updates…", icon: "arrow.triangle.2.circlepath") {}
                 .disabled(true)

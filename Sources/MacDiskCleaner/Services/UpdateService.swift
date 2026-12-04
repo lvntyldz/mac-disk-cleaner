@@ -19,6 +19,8 @@ final class UpdateService: ObservableObject {
         case upToDate
         case downloading(String)
         case readyToInstall(String)
+        /// A new version exists, but this copy cannot replace itself (see `cannotUpdateReason`).
+        case availableToDownload(String)
         case failed(String)
     }
 
@@ -39,6 +41,19 @@ final class UpdateService: ObservableObject {
 
     private var installedAppURL: URL { Bundle.main.bundleURL }
 
+    static let releasesPage = URL(string: "https://github.com/lvntyldz/mac-disk-cleaner/releases/latest")!
+
+    /// Why this copy cannot update itself, in words for the user. nil when it can.
+    var cannotUpdateReason: String? {
+        let path = installedAppURL.path
+        if path.contains("/AppTranslocation/") {
+            return "macOS runs this copy from a temporary place. Move the app to your Applications folder with Finder, then open it again."
+        }
+        if installedAppURL.pathExtension != "app" { return "Updates work only in the installed app." }
+        if !canUpdateItself { return "The app cannot write to its folder. Move it to your Applications folder." }
+        return nil
+    }
+
     /// Only an installed .app that we can write to updates itself (not `swift run`).
     var canUpdateItself: Bool {
         let appURL = installedAppURL
@@ -49,7 +64,7 @@ final class UpdateService: ObservableObject {
     }
 
     func start(isBusy: @escaping () -> Bool) {
-        guard canUpdateItself, timer == nil else { return }
+        guard installedAppURL.pathExtension == "app", timer == nil else { return }
         self.isBusy = isBusy
         Task { await checkForUpdates() }
         timer = Timer.scheduledTimer(withTimeInterval: checkInterval, repeats: true) { _ in
@@ -60,7 +75,6 @@ final class UpdateService: ObservableObject {
     // MARK: - Check and download
 
     func checkForUpdates() async {
-        guard canUpdateItself else { return }
         switch state {
         case .checking, .downloading: return
         case .readyToInstall:
@@ -73,6 +87,10 @@ final class UpdateService: ObservableObject {
             guard let release = try await fetchLatestRelease(),
                   Self.isVersion(release.version, newerThan: currentVersion) else {
                 state = .upToDate
+                return
+            }
+            guard canUpdateItself else {
+                state = .availableToDownload(release.version)
                 return
             }
             state = .downloading(release.version)
@@ -155,6 +173,38 @@ final class UpdateService: ObservableObject {
         } catch {
             throw UpdateError.invalidApp
         }
+    }
+
+    /// Used by the app menu: checks now and always tells the user the result.
+    func checkForUpdatesAndReport() async {
+        await checkForUpdates()
+        let alert = NSAlert()
+        switch state {
+        case .upToDate, .idle:
+            alert.messageText = "You Have the Latest Version"
+            alert.informativeText = "Mac Disk Cleaner \(currentVersion) is the newest version."
+        case .readyToInstall(let version):
+            alert.messageText = "Version \(version) Is Ready"
+            alert.informativeText = "Restart the app now to finish the update."
+            alert.addButton(withTitle: "Restart Now")
+            alert.addButton(withTitle: "Later")
+            if alert.runModal() == .alertFirstButtonReturn { installAndRestart() }
+            return
+        case .availableToDownload(let version):
+            alert.messageText = "Version \(version) Is Available"
+            alert.informativeText = (cannotUpdateReason ?? "") + "\n\nYou can also download it from GitHub."
+            alert.addButton(withTitle: "Open Download Page")
+            alert.addButton(withTitle: "Later")
+            if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(Self.releasesPage) }
+            return
+        case .failed(let message):
+            alert.messageText = "Could Not Check for Updates"
+            alert.informativeText = message
+        case .checking, .downloading:
+            alert.messageText = "An Update Is Downloading"
+            alert.informativeText = "You will see a Restart to Update button in the menu bar when it is ready."
+        }
+        alert.runModal()
     }
 
     // MARK: - Install

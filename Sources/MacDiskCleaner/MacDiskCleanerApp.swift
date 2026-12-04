@@ -66,6 +66,13 @@ struct MacDiskCleanerApp: App {
                 }
         }
         .defaultSize(width: 1120, height: 720)
+        .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    Task { await UpdateService.shared.checkForUpdatesAndReport() }
+                }
+            }
+        }
 
         MenuBarExtra {
             MenuBarPanelView(viewModel: viewModel)
