@@ -1,0 +1,813 @@
+import AppKit
+import Foundation
+import SwiftUI
+
+enum SidebarSection: String, CaseIterable, Identifiable {
+    case quickClean
+    case autoClean
+    case explorer
+    case history
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .quickClean:
+            return "Developer Quick Scan"
+        case .autoClean:
+            return "Auto Clean"
+        case .explorer:
+            return "ncdu Disk Explorer"
+        case .history:
+            return "Cleanup History"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .quickClean:
+            return "sparkles.rectangle.stack.fill"
+        case .autoClean:
+            return "calendar.badge.clock"
+        case .explorer:
+            return "chart.pie.fill"
+        case .history:
+            return "clock.arrow.circlepath"
+        }
+    }
+}
+
+enum ExplorerLayoutMode: String, CaseIterable, Identifiable {
+    case split
+    case listOnly
+    case treemapOnly
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .split:
+            return "List + Map"
+        case .listOnly:
+            return "List"
+        case .treemapOnly:
+            return "Space Map"
+        }
+    }
+}
+
+@MainActor
+final class AppViewModel: ObservableObject {
+    @Published var selectedSection: SidebarSection = .quickClean
+    @Published var explorerLayout: ExplorerLayoutMode = .split
+
+    @Published var volumeStatus: VolumeStatus = DiskCleanupService.currentVolumeStatus()
+    @Published var ncduBinaryPath: String? = NcduScanner.resolveBinaryPath()
+    @Published var isInstallingNcdu = false
+    @Published var ncduInstallStatusText: String = ""
+    @Published var launchAtLoginEnabled: Bool = LaunchAtLoginService.isEnabled
+
+    @Published var developerTargets: [DeveloperTargetResult] = []
+    @Published var isScanningDeveloperTargets = false
+    @Published var selectedDeveloperTargetIDs: Set<String> = []
+
+    @Published var scannedRootNode: DiskNode?
+    @Published var currentDirectoryPath: String = NSHomeDirectory()
+    @Published var isScanningExplorer = false
+    @Published var explorerProgressText: String = ""
+    @Published var explorerSearchQuery: String = ""
+    @Published var safetyFilter: SafetyLevel? = nil
+    @Published var focusedNode: DiskNode?
+    @Published var basketItems: [String: DiskNode] = [:]
+
+    @Published var cleanupHistory: [CleanupRecord] = []
+    @Published var totalSessionFreedBytes: Int64 = 0
+
+    @Published var autoCleanRules: [AutoCleanRule] = []
+    @Published var autoCleanFolderSizes: [UUID: Int64] = [:]
+    @Published var isRefreshingAutoCleanSizes = false
+
+    @Published var alertTitle: String = ""
+    @Published var alertMessage: String = ""
+    @Published var isShowingAlert = false
+
+    private let explorerScanner = NcduScanner()
+    private var explorerScanTask: Task<Void, Never>?
+    private var autoCleanSchedulerTimer: Timer?
+
+    init() {
+        LaunchAtLoginService.ensureDefaultEnabledOnFirstRun()
+        launchAtLoginEnabled = LaunchAtLoginService.isEnabled
+        autoCleanRules = AutoCleanStore.loadRules()
+        setupInitialDeveloperTargets()
+        DiskNotificationService.shared.configureAndNotifyOnStartup(status: volumeStatus)
+        startAutoCleanScheduler()
+        Task {
+            if self.ncduBinaryPath == nil {
+                await self.installNcduIfNeeded(silentFailure: true)
+            }
+            await self.refreshDeveloperTargets()
+            await self.refreshAutoCleanFolderSizes()
+            await self.evaluateDueAutoCleanRules()
+        }
+    }
+
+    func installNcduIfNeeded(silentFailure: Bool = false) async {
+        if let existing = NcduScanner.resolveBinaryPath() {
+            ncduBinaryPath = existing
+            return
+        }
+        guard !isInstallingNcdu else { return }
+
+        isInstallingNcdu = true
+        ncduInstallStatusText = "Preparing ncdu..."
+
+        do {
+            let installedPath = try await NcduInstallerService.installNcdu { [weak self] status in
+                Task { @MainActor [weak self] in
+                    self?.ncduInstallStatusText = status
+                }
+            }
+            ncduBinaryPath = installedPath
+            ncduInstallStatusText = ""
+            isInstallingNcdu = false
+        } catch {
+            isInstallingNcdu = false
+            ncduInstallStatusText = ""
+            ncduBinaryPath = NcduScanner.resolveBinaryPath()
+            if !silentFailure {
+                showAlert(title: "ncdu Setup Info", message: error.localizedDescription)
+            }
+        }
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            try LaunchAtLoginService.setEnabled(enabled)
+            launchAtLoginEnabled = LaunchAtLoginService.isEnabled
+        } catch {
+            launchAtLoginEnabled = LaunchAtLoginService.isEnabled
+            showAlert(title: "Launch at Login Error", message: error.localizedDescription)
+        }
+    }
+
+    func sendTestDiskNotification() {
+        refreshVolumeStatus()
+        DiskNotificationService.shared.sendManualTestNotification(status: volumeStatus)
+    }
+
+    var safeReclaimableDeveloperBytes: Int64 {
+        developerTargets
+            .filter { $0.exists && $0.assessment.level == .safe }
+            .reduce(0) { $0 + $1.diskSize }
+    }
+
+    var selectedDeveloperBytes: Int64 {
+        developerTargets
+            .filter { selectedDeveloperTargetIDs.contains($0.id) && $0.exists }
+            .reduce(0) { $0 + $1.diskSize }
+    }
+
+    var basketTotalBytes: Int64 {
+        basketItems.values.reduce(0) { $0 + $1.effectiveSize }
+    }
+
+    var currentNode: DiskNode? {
+        guard let root = scannedRootNode else { return nil }
+        return findNode(in: root, matchingPath: currentDirectoryPath) ?? root
+    }
+
+    var breadcrumbNodes: [DiskNode] {
+        guard let root = scannedRootNode else { return [] }
+        var chain: [DiskNode] = [root]
+        guard currentDirectoryPath != root.path,
+              currentDirectoryPath.hasPrefix(root.path) else {
+            return chain
+        }
+
+        let suffix = root.path == "/"
+            ? String(currentDirectoryPath.dropFirst())
+            : String(currentDirectoryPath.dropFirst(root.path.count + 1))
+
+        var cursor = root
+        for part in suffix.split(separator: "/").map(String.init) {
+            if let next = cursor.children.first(where: { $0.name == part }) {
+                chain.append(next)
+                cursor = next
+            } else {
+                break
+            }
+        }
+        return chain
+    }
+
+    var displayedChildren: [DiskNode] {
+        guard let current = currentNode else { return [] }
+        return current.children.filter { child in
+            let matchesQuery = explorerSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || child.name.localizedCaseInsensitiveContains(explorerSearchQuery)
+            let matchesFilter: Bool
+            if let safetyFilter {
+                matchesFilter = SafetyAdvisor.assess(path: child.path).level == safetyFilter
+            } else {
+                matchesFilter = true
+            }
+            return matchesQuery && matchesFilter
+        }
+    }
+
+    func refreshVolumeStatus() {
+        volumeStatus = DiskCleanupService.currentVolumeStatus()
+        ncduBinaryPath = NcduScanner.resolveBinaryPath()
+    }
+
+    func setupInitialDeveloperTargets() {
+        let home = NSHomeDirectory()
+        let definitions: [(String, String, String, String)] = [
+            ("Xcode DerivedData", "Temporary build output and indexes", "\(home)/Library/Developer/Xcode/DerivedData", "hammer.fill"),
+            ("JetBrains Caches", "WebStorm, IntelliJ, PyCharm indexes and caches", "\(home)/Library/Caches/JetBrains", "cpu.fill"),
+            ("Claude Local VM (claudevm)", "Cowork Linux virtual machine image (rootfs.img)", "\(home)/Library/Application Support/Claude/vm_bundles", "desktopcomputer"),
+            ("Xcode iOS DeviceSupport", "Device debug symbols", "\(home)/Library/Developer/Xcode/iOS DeviceSupport", "iphone"),
+            ("iOS Simulator Cache", "CoreSimulator temporary cache files", "\(home)/Library/Developer/CoreSimulator/Caches", "ipad.and.iphone"),
+            ("npm Package Cache", "Downloaded npm package archives (_cacache)", "\(home)/.npm/_cacache", "shippingbox.fill"),
+            ("Yarn Package Cache", "Yarn global package cache", "\(home)/.yarn/cache", "archivebox.fill"),
+            ("pnpm Cache", "pnpm package store cache", "\(home)/Library/Caches/pnpm", "cube.box.fill"),
+            ("Homebrew Cache", "Downloaded install packages (.bottle/.dmg)", "\(home)/Library/Caches/Homebrew", "mug.fill"),
+            ("Gradle Cache", "Java/Kotlin/Android build cache", "\(home)/.gradle/caches", "gearshape.2.fill"),
+            ("CocoaPods Cache", "iOS Pod package caches", "\(home)/Library/Caches/CocoaPods", "puzzlepiece.extension.fill"),
+            ("Xcode Archives", ".xcarchive packages made for distribution", "\(home)/Library/Developer/Xcode/Archives", "tray.full.fill"),
+            ("Docker Virtual Disk", "Docker Desktop container and image space", "\(home)/Library/Containers/com.docker.docker", "server.rack")
+        ]
+
+        developerTargets = definitions.map { title, subtitle, path, icon in
+            let exists = FileManager.default.fileExists(atPath: path)
+            return DeveloperTargetResult(
+                id: path,
+                title: title,
+                subtitle: subtitle,
+                path: path,
+                iconName: icon,
+                assessment: SafetyAdvisor.assess(path: path),
+                exists: exists,
+                diskSize: 0,
+                itemCount: 0,
+                isScanning: false
+            )
+        }
+    }
+
+    func refreshDeveloperTargets() async {
+        guard !isScanningDeveloperTargets else { return }
+        isScanningDeveloperTargets = true
+        refreshVolumeStatus()
+
+        for index in developerTargets.indices {
+            let path = developerTargets[index].path
+            let exists = FileManager.default.fileExists(atPath: path)
+            developerTargets[index].exists = exists
+            developerTargets[index].isScanning = exists
+            if !exists {
+                developerTargets[index].diskSize = 0
+                developerTargets[index].itemCount = 0
+            }
+        }
+
+        let targetsSnapshot = developerTargets
+        await withTaskGroup(of: (String, DiskNode?).self) { group in
+            for target in targetsSnapshot where target.exists {
+                group.addTask {
+                    let scanner = NcduScanner()
+                    let node = try? await scanner.scanDirectory(at: target.path)
+                    return (target.id, node)
+                }
+            }
+
+            for await (targetID, node) in group {
+                if let idx = developerTargets.firstIndex(where: { $0.id == targetID }) {
+                    developerTargets[idx].isScanning = false
+                    if let node {
+                        developerTargets[idx].diskSize = node.effectiveSize
+                        developerTargets[idx].itemCount = node.itemCount
+                        developerTargets[idx].exists = node.effectiveSize > 0
+                    } else {
+                        developerTargets[idx].diskSize = 0
+                    }
+                }
+            }
+        }
+
+        developerTargets.sort { lhs, rhs in
+            if lhs.exists != rhs.exists { return lhs.exists }
+            return lhs.diskSize > rhs.diskSize
+        }
+
+        selectedDeveloperTargetIDs = Set(
+            developerTargets
+                .filter { $0.exists && $0.diskSize > 0 && $0.assessment.level == .safe }
+                .map(\.id)
+        )
+
+        isScanningDeveloperTargets = false
+        refreshVolumeStatus()
+    }
+
+    func selectAllSafeDeveloperTargets() {
+        selectedDeveloperTargetIDs = Set(
+            developerTargets
+                .filter { $0.exists && $0.diskSize > 0 && $0.assessment.level == .safe }
+                .map(\.id)
+        )
+    }
+
+    func toggleDeveloperTargetSelection(_ target: DeveloperTargetResult) {
+        guard target.exists, target.assessment.level != .protected else { return }
+        if selectedDeveloperTargetIDs.contains(target.id) {
+            selectedDeveloperTargetIDs.remove(target.id)
+        } else {
+            selectedDeveloperTargetIDs.insert(target.id)
+        }
+    }
+
+    func cleanSelectedDeveloperTargets(mode: DeletionMode) async {
+        let targetsToClean = developerTargets.filter {
+            selectedDeveloperTargetIDs.contains($0.id) && $0.exists && $0.assessment.level != .protected
+        }
+        guard !targetsToClean.isEmpty else { return }
+
+        var errors: [String] = []
+        for target in targetsToClean {
+            do {
+                try DiskCleanupService.deleteItem(at: target.path, mode: mode)
+                let record = CleanupRecord(
+                    timestamp: Date(),
+                    name: target.title,
+                    originalPath: target.path,
+                    freedBytes: target.diskSize,
+                    mode: mode
+                )
+                cleanupHistory.insert(record, at: 0)
+                totalSessionFreedBytes += target.diskSize
+                selectedDeveloperTargetIDs.remove(target.id)
+            } catch {
+                errors.append("\(target.title): \(error.localizedDescription)")
+            }
+        }
+
+        await refreshDeveloperTargets()
+
+        if !errors.isEmpty {
+            showAlert(title: "Some Folders Could Not Be Cleaned", message: errors.joined(separator: "\n"))
+        }
+    }
+
+    func startExplorerScan(path: String) {
+        let expanded = (path as NSString).expandingTildeInPath
+        selectedSection = .explorer
+        explorerScanTask?.cancel()
+        explorerScanner.cancelActiveScan()
+
+        isScanningExplorer = true
+        explorerProgressText = "Starting: \((expanded as NSString).lastPathComponent)"
+
+        explorerScanTask = Task { [weak self] in
+            guard let strongSelf = self else { return }
+            do {
+                let root = try await strongSelf.explorerScanner.scanDirectory(at: expanded) { [weak self] progress in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        let streamSize = ByteFormatting.string(progress.bytesRead)
+                        self.explorerProgressText = "Scanning (\(streamSize) of data) • \(progress.latestItemName)"
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                strongSelf.scannedRootNode = root
+                strongSelf.currentDirectoryPath = root.path
+                strongSelf.focusedNode = root.children.first ?? root
+                strongSelf.basketItems = strongSelf.basketItems.filter { FileManager.default.fileExists(atPath: $0.key) }
+                strongSelf.isScanningExplorer = false
+                strongSelf.explorerProgressText = ""
+                strongSelf.refreshVolumeStatus()
+            } catch is CancellationError {
+                strongSelf.isScanningExplorer = false
+                strongSelf.explorerProgressText = ""
+            } catch NcduScannerError.cancelled {
+                strongSelf.isScanningExplorer = false
+                strongSelf.explorerProgressText = ""
+            } catch {
+                strongSelf.isScanningExplorer = false
+                strongSelf.explorerProgressText = ""
+                strongSelf.showAlert(title: "Scan Error", message: error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelExplorerScan() {
+        explorerScanTask?.cancel()
+        explorerScanner.cancelActiveScan()
+        isScanningExplorer = false
+        explorerProgressText = ""
+    }
+
+    func chooseAndScanDirectory() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.title = "Choose a Folder to Scan with ncdu"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        if panel.runModal() == .OK, let url = panel.url {
+            startExplorerScan(path: url.path)
+        }
+    }
+
+    func drillInto(_ node: DiskNode) {
+        focusedNode = node
+        if node.isDirectory {
+            currentDirectoryPath = node.path
+        }
+    }
+
+    func navigateUp() {
+        let crumbs = breadcrumbNodes
+        guard crumbs.count >= 2 else { return }
+        let parent = crumbs[crumbs.count - 2]
+        currentDirectoryPath = parent.path
+        focusedNode = parent
+    }
+
+    func isInBasket(_ node: DiskNode) -> Bool {
+        basketItems[node.path] != nil
+    }
+
+    func toggleBasket(for node: DiskNode) {
+        let assessment = SafetyAdvisor.assess(path: node.path)
+        if assessment.isLockedByDefault {
+            showAlert(
+                title: "Protected Folder Locked",
+                message: "The folder '\(node.name)' (\(assessment.category)) is locked to prevent data loss.\n\n\(assessment.explanation)"
+            )
+            return
+        }
+
+        if basketItems[node.path] != nil {
+            basketItems.removeValue(forKey: node.path)
+        } else {
+            basketItems = basketItems.filter { existingPath, _ in
+                !existingPath.hasPrefix(node.path + "/") && !node.path.hasPrefix(existingPath + "/")
+            }
+            basketItems[node.path] = node
+        }
+    }
+
+    func clearBasket() {
+        basketItems.removeAll()
+    }
+
+    func deleteSingleNode(_ node: DiskNode, mode: DeletionMode) {
+        let assessment = SafetyAdvisor.assess(path: node.path)
+        guard !assessment.isLockedByDefault else {
+            showAlert(title: "Protected Folder", message: assessment.explanation)
+            return
+        }
+
+        do {
+            try DiskCleanupService.deleteItem(at: node.path, mode: mode)
+            recordDeletionAndPruneTree(nodes: [node], mode: mode)
+        } catch {
+            showAlert(title: "Delete Error", message: error.localizedDescription)
+        }
+    }
+
+    func cleanBasket(mode: DeletionMode) {
+        let items = Array(basketItems.values)
+        guard !items.isEmpty else { return }
+
+        var deleted: [DiskNode] = []
+        var errors: [String] = []
+
+        for item in items {
+            do {
+                try DiskCleanupService.deleteItem(at: item.path, mode: mode)
+                deleted.append(item)
+                basketItems.removeValue(forKey: item.path)
+            } catch {
+                errors.append("\(item.name): \(error.localizedDescription)")
+            }
+        }
+
+        if !deleted.isEmpty {
+            recordDeletionAndPruneTree(nodes: deleted, mode: mode)
+        }
+        if !errors.isEmpty {
+            showAlert(title: "Some Items Could Not Be Deleted", message: errors.joined(separator: "\n"))
+        }
+    }
+
+    private func recordDeletionAndPruneTree(nodes: [DiskNode], mode: DeletionMode) {
+        let deletedPaths = Set(nodes.map(\.path))
+        for node in nodes {
+            let record = CleanupRecord(
+                timestamp: Date(),
+                name: node.name,
+                originalPath: node.path,
+                freedBytes: node.effectiveSize,
+                mode: mode
+            )
+            cleanupHistory.insert(record, at: 0)
+            totalSessionFreedBytes += node.effectiveSize
+            basketItems.removeValue(forKey: node.path)
+        }
+
+        if let root = scannedRootNode {
+            scannedRootNode = pruneNode(root, removingPaths: deletedPaths)
+            if let newRoot = scannedRootNode,
+               findNode(in: newRoot, matchingPath: currentDirectoryPath) == nil {
+                currentDirectoryPath = newRoot.path
+            }
+            focusedNode = currentNode?.children.first
+        }
+
+        refreshVolumeStatus()
+        Task {
+            await refreshDeveloperTargets()
+        }
+    }
+
+    private func findNode(in node: DiskNode, matchingPath path: String) -> DiskNode? {
+        if node.path == path { return node }
+        guard path.hasPrefix(node.path == "/" ? "/" : node.path + "/") else { return nil }
+        for child in node.children {
+            if let found = findNode(in: child, matchingPath: path) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    private func pruneNode(_ node: DiskNode, removingPaths: Set<String>) -> DiskNode? {
+        if removingPaths.contains(node.path) {
+            return nil
+        }
+        guard node.isDirectory else { return node }
+
+        var updatedChildren: [DiskNode] = []
+        var removedDiskBytes: Int64 = 0
+        var removedApparentBytes: Int64 = 0
+        var removedCount = 0
+
+        for child in node.children {
+            if removingPaths.contains(child.path) {
+                removedDiskBytes += child.diskSize
+                removedApparentBytes += child.apparentSize
+                removedCount += child.itemCount
+            } else if let kept = pruneNode(child, removingPaths: removingPaths) {
+                removedDiskBytes += (child.diskSize - kept.diskSize)
+                removedApparentBytes += (child.apparentSize - kept.apparentSize)
+                removedCount += (child.itemCount - kept.itemCount)
+                updatedChildren.append(kept)
+            }
+        }
+
+        updatedChildren.sort { $0.effectiveSize > $1.effectiveSize }
+
+        return DiskNode(
+            id: node.id,
+            name: node.name,
+            path: node.path,
+            isDirectory: true,
+            diskSize: max(0, node.diskSize - removedDiskBytes),
+            apparentSize: max(0, node.apparentSize - removedApparentBytes),
+            itemCount: max(1, node.itemCount - removedCount),
+            hasReadError: node.hasReadError,
+            children: updatedChildren
+        )
+    }
+
+    private func showAlert(title: String, message: String) {
+        alertTitle = title
+        alertMessage = message
+        isShowingAlert = true
+    }
+
+    var activeAutoCleanRuleCount: Int {
+        autoCleanRules.filter(\.isEnabled).count
+    }
+
+    func hasAutoCleanRule(for path: String) -> Bool {
+        let expanded = (path as NSString).expandingTildeInPath
+        return autoCleanRules.contains { $0.path == expanded }
+    }
+
+    func addAutoCleanRule(
+        title: String? = nil,
+        path: String,
+        interval: AutoCleanInterval = .weekly,
+        minSizeBytes: Int64 = AutoCleanMinSizeOption.gb1.rawValue,
+        mode: DeletionMode = .trash
+    ) {
+        let expanded = (path as NSString).expandingTildeInPath
+        let assessment = SafetyAdvisor.assess(path: expanded)
+        if assessment.isLockedByDefault {
+            showAlert(
+                title: "Cannot Add Protected Folder",
+                message: "The folder '\((expanded as NSString).lastPathComponent)' (\(assessment.category)) cannot be added to Auto Clean, to prevent data loss."
+            )
+            return
+        }
+
+        if let existingIndex = autoCleanRules.firstIndex(where: { $0.path == expanded }) {
+            autoCleanRules[existingIndex].isEnabled = true
+            autoCleanRules[existingIndex].interval = interval
+            saveAutoCleanRules()
+            selectedSection = .autoClean
+            return
+        }
+
+        let resolvedTitle = title ?? (expanded as NSString).lastPathComponent
+        let newRule = AutoCleanRule(
+            id: UUID(),
+            title: resolvedTitle,
+            path: expanded,
+            interval: interval,
+            minSizeBytes: minSizeBytes,
+            deletionModeRaw: mode.rawValue,
+            isEnabled: true,
+            deferIfAppRunning: true,
+            createdAt: Date(),
+            lastCleanedAt: nil,
+            lastStatusNote: "Added to Auto Clean",
+            totalFreedBytes: 0
+        )
+
+        autoCleanRules.append(newRule)
+        saveAutoCleanRules()
+        Task {
+            await refreshAutoCleanFolderSizes()
+        }
+    }
+
+    func chooseFolderForAutoClean() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.title = "Choose a Folder for Auto Clean"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        if panel.runModal() == .OK, let url = panel.url {
+            addAutoCleanRule(path: url.path, interval: .weekly, minSizeBytes: AutoCleanMinSizeOption.anySize.rawValue)
+        }
+    }
+
+    func updateAutoCleanRule(_ updated: AutoCleanRule) {
+        guard let idx = autoCleanRules.firstIndex(where: { $0.id == updated.id }) else { return }
+        autoCleanRules[idx] = updated
+        saveAutoCleanRules()
+    }
+
+    func removeAutoCleanRule(id: UUID) {
+        autoCleanRules.removeAll { $0.id == id }
+        autoCleanFolderSizes.removeValue(forKey: id)
+        saveAutoCleanRules()
+    }
+
+    func refreshAutoCleanFolderSizes() async {
+        guard !autoCleanRules.isEmpty, !isRefreshingAutoCleanSizes else { return }
+        isRefreshingAutoCleanSizes = true
+        let snapshot = autoCleanRules
+
+        await withTaskGroup(of: (UUID, Int64).self) { group in
+            for rule in snapshot {
+                group.addTask {
+                    guard FileManager.default.fileExists(atPath: rule.path) else {
+                        return (rule.id, 0)
+                    }
+                    let scanner = NcduScanner()
+                    let node = try? await scanner.scanDirectory(at: rule.path)
+                    return (rule.id, node?.effectiveSize ?? 0)
+                }
+            }
+
+            for await (id, bytes) in group {
+                autoCleanFolderSizes[id] = bytes
+            }
+        }
+
+        isRefreshingAutoCleanSizes = false
+    }
+
+    func runAutoCleanRuleNow(id: UUID) async {
+        guard let idx = autoCleanRules.firstIndex(where: { $0.id == id }) else { return }
+        let rule = autoCleanRules[idx]
+        let result = await executeRule(rule, ignoreMinSize: true)
+        autoCleanRules[idx] = result.updatedRule
+        saveAutoCleanRules()
+        await refreshAutoCleanFolderSizes()
+        await refreshDeveloperTargets()
+    }
+
+    func evaluateDueAutoCleanRules() async {
+        guard !autoCleanRules.isEmpty else { return }
+        var cleanedTitles: [String] = []
+        var totalFreed: Int64 = 0
+        var didMutate = false
+
+        for idx in autoCleanRules.indices {
+            let rule = autoCleanRules[idx]
+            guard rule.isDueNow else { continue }
+            let outcome = await executeRule(rule, ignoreMinSize: false)
+            autoCleanRules[idx] = outcome.updatedRule
+            didMutate = true
+            if outcome.freedBytes > 0 {
+                cleanedTitles.append(rule.title)
+                totalFreed += outcome.freedBytes
+            }
+        }
+
+        if didMutate {
+            saveAutoCleanRules()
+            await refreshAutoCleanFolderSizes()
+            if totalFreed > 0 {
+                await refreshDeveloperTargets()
+                DiskNotificationService.shared.deliverAutoCleanSummaryNotification(
+                    cleanedTitles: cleanedTitles,
+                    totalFreedBytes: totalFreed
+                )
+            }
+        }
+    }
+
+    private func executeRule(_ rule: AutoCleanRule, ignoreMinSize: Bool) async -> (updatedRule: AutoCleanRule, freedBytes: Int64) {
+        var mutable = rule
+        let assessment = SafetyAdvisor.assess(path: rule.path)
+
+        if mutable.deferIfAppRunning {
+            let running = SafetyAdvisor.runningRelatedApps(for: assessment)
+            if !running.isEmpty {
+                mutable.lastStatusNote = "\(running.joined(separator: ", ")) is open, cleanup postponed"
+                return (mutable, 0)
+            }
+        }
+
+        guard FileManager.default.fileExists(atPath: rule.path) else {
+            mutable.lastCleanedAt = Date()
+            mutable.lastStatusNote = "Folder is already clean (does not exist)"
+            return (mutable, 0)
+        }
+
+        let scanner = NcduScanner()
+        let currentSize = (try? await scanner.scanDirectory(at: rule.path))?.effectiveSize ?? 0
+
+        if !ignoreMinSize && rule.minSizeBytes > 0 && currentSize < rule.minSizeBytes {
+            mutable.lastCleanedAt = Date()
+            mutable.lastStatusNote = "Below the limit (\(ByteFormatting.string(currentSize))), skipped"
+            return (mutable, 0)
+        }
+
+        guard currentSize > 0 else {
+            mutable.lastCleanedAt = Date()
+            mutable.lastStatusNote = "Folder is empty (0 B)"
+            return (mutable, 0)
+        }
+
+        do {
+            let count = try DiskCleanupService.cleanWatchedTarget(at: rule.path, mode: rule.deletionMode)
+            mutable.lastCleanedAt = Date()
+            if count > 0 {
+                mutable.totalFreedBytes += currentSize
+                mutable.lastStatusNote = "+\(ByteFormatting.string(currentSize)) cleaned"
+                let record = CleanupRecord(
+                    timestamp: Date(),
+                    name: "\(rule.title) (Auto)",
+                    originalPath: rule.path,
+                    freedBytes: currentSize,
+                    mode: rule.deletionMode
+                )
+                cleanupHistory.insert(record, at: 0)
+                totalSessionFreedBytes += currentSize
+                refreshVolumeStatus()
+                return (mutable, currentSize)
+            } else {
+                mutable.lastStatusNote = "Nothing to clean"
+                return (mutable, 0)
+            }
+        } catch {
+            mutable.lastStatusNote = "Error: \(error.localizedDescription)"
+            return (mutable, 0)
+        }
+    }
+
+    private func startAutoCleanScheduler() {
+        autoCleanSchedulerTimer?.invalidate()
+        autoCleanSchedulerTimer = Timer.scheduledTimer(withTimeInterval: 900, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                await self?.evaluateDueAutoCleanRules()
+            }
+        }
+    }
+
+    private func saveAutoCleanRules() {
+        AutoCleanStore.saveRules(autoCleanRules)
+    }
+}
