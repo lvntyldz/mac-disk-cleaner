@@ -11,13 +11,24 @@ LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
 LAUNCH_AGENT_PLIST="$LAUNCH_AGENTS_DIR/${BUNDLE_ID}.plist"
 
 # --bundle-only: only build dist/MacDiskCleaner.app (no install, no LaunchAgent).
+# --universal:   build one app that runs on both Apple Silicon and Intel Macs.
 BUNDLE_ONLY=false
-if [ "${1:-}" = "--bundle-only" ]; then
-    BUNDLE_ONLY=true
-fi
+UNIVERSAL=false
+for arg in "$@"; do
+    case "$arg" in
+        --bundle-only) BUNDLE_ONLY=true ;;
+        --universal) UNIVERSAL=true ;;
+    esac
+done
 
 cd "$PROJECT_DIR"
-swift build -c release
+if [ "$UNIVERSAL" = true ]; then
+    swift build -c release --arch arm64 --arch x86_64
+    BUILD_DIR="$PROJECT_DIR/.build/apple/Products/Release"
+    [ -d "$BUILD_DIR" ] || BUILD_DIR="$PROJECT_DIR/.build/out/Products/Release"
+else
+    swift build -c release
+fi
 
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS"

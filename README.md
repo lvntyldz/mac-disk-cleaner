@@ -33,7 +33,21 @@ Your personal folders (`Documents`, `Desktop`, `Pictures`, `Music`, `Movies`) ca
 
 ## Install
 
-Needs **macOS 14 (Sonoma)** or later. Build and install to `/Applications`:
+Needs **macOS 14 (Sonoma)** or later. Works on Apple Silicon and Intel Macs.
+
+1. Download `MacDiskCleaner-x.y.z.zip` from the [latest release](https://github.com/lvntyldz/mac-disk-cleaner/releases/latest).
+2. Unzip it and move `MacDiskCleaner.app` to your `Applications` folder.
+3. Open it. The app is not notarized by Apple, so macOS says it is from an *unidentified developer* the first time. To open it:
+   - Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**, or
+   - run this once in the Terminal:
+
+     ```bash
+     xattr -dr com.apple.quarantine /Applications/MacDiskCleaner.app
+     ```
+
+### Build from source
+
+To build it yourself and install it to `/Applications`:
 
 ```bash
 bash scripts/build-app.sh
