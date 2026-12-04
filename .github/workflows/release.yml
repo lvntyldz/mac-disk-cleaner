@@ -75,7 +75,8 @@ jobs:
             {
               echo "## What's new"
               echo
-              git log --no-merges --format='- %s' "$RANGE"
+              # Leave out commits that only touch the README, docs, license or workflows.
+              git log --no-merges --format='- %s' "$RANGE" -- . ':!README.md' ':!docs' ':!LICENSE' ':!.github'
               echo
               echo "## Download"
               echo "Apps from version 1.2.0 or later update themselves. You do not need to do anything."
