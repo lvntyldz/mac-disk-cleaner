@@ -94,6 +94,36 @@ struct AutoCleanRule: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+/// Saves the cleanup history, so it is kept when the app quits, restarts or updates.
+enum CleanupHistoryStore {
+    /// Keep the list small: the newest records are enough.
+    static let maxRecords = 1000
+
+    private static var storageURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let dir = appSupport.appendingPathComponent("MacDiskCleaner", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir.appendingPathComponent("cleanup_history.json")
+    }
+
+    static func load() -> [CleanupRecord] {
+        guard let data = try? Data(contentsOf: storageURL) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([CleanupRecord].self, from: data)) ?? []
+    }
+
+    static func save(_ records: [CleanupRecord]) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(Array(records.prefix(maxRecords))) else { return }
+        try? data.write(to: storageURL, options: .atomic)
+    }
+}
+
 enum AutoCleanStore {
     private static var storageURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!

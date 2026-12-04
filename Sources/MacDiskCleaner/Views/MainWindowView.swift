@@ -123,7 +123,7 @@ struct CleanupHistoryView: View {
             PageHeader(
                 title: "History",
                 subtitle: viewModel.totalSessionFreedBytes > 0
-                    ? "You freed \(ByteFormatting.string(viewModel.totalSessionFreedBytes)) since the app started."
+                    ? "You freed \(ByteFormatting.string(viewModel.totalSessionFreedBytes)) in total."
                     : "What you clean will show up here."
             ) {
                 Button {

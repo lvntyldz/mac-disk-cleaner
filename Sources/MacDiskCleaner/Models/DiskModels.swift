@@ -109,7 +109,7 @@ struct DeveloperTargetResult: Identifiable, Hashable, Sendable {
     var isScanning: Bool
 }
 
-enum DeletionMode: String, Sendable {
+enum DeletionMode: String, Codable, Sendable {
     case trash
     case permanent
 
@@ -123,8 +123,8 @@ enum DeletionMode: String, Sendable {
     }
 }
 
-struct CleanupRecord: Identifiable, Sendable {
-    let id = UUID()
+struct CleanupRecord: Identifiable, Codable, Sendable {
+    var id = UUID()
     let timestamp: Date
     let name: String
     let originalPath: String

@@ -77,7 +77,9 @@ final class AppViewModel: ObservableObject {
     @Published var focusedNode: DiskNode?
     @Published var basketItems: [String: DiskNode] = [:]
 
-    @Published var cleanupHistory: [CleanupRecord] = []
+    @Published var cleanupHistory: [CleanupRecord] = [] {
+        didSet { CleanupHistoryStore.save(cleanupHistory) }
+    }
     @Published var totalSessionFreedBytes: Int64 = 0
 
     @Published var autoCleanRules: [AutoCleanRule] = []
@@ -96,6 +98,8 @@ final class AppViewModel: ObservableObject {
         LaunchAtLoginService.ensureDefaultEnabledOnFirstRun()
         launchAtLoginEnabled = LaunchAtLoginService.isEnabled
         autoCleanRules = AutoCleanStore.loadRules()
+        cleanupHistory = CleanupHistoryStore.load()
+        totalSessionFreedBytes = cleanupHistory.reduce(0) { $0 + $1.freedBytes }
         setupInitialDeveloperTargets()
         DiskNotificationService.shared.configureAndNotifyOnStartup(status: volumeStatus)
         startAutoCleanScheduler()
