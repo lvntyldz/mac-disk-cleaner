@@ -85,6 +85,18 @@ struct ExplorerView: View {
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 160)
 
+            Picker("Filter", selection: $viewModel.safetyFilter) {
+                Text("All").tag(SafetyLevel?.none)
+                Divider()
+                ForEach([SafetyLevel.safe, .caution, .protected], id: \.self) { level in
+                    Text(level.title).tag(SafetyLevel?.some(level))
+                }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .fixedSize()
+            .help("Show only items with this safety label")
+
             Picker("", selection: $viewModel.explorerLayout) {
                 ForEach(ExplorerLayoutMode.allCases) { Text($0.title).tag($0) }
             }
@@ -138,6 +150,10 @@ struct ExplorerView: View {
                     nodes: children,
                     focusedNode: viewModel.focusedNode,
                     isInBasket: { viewModel.isInBasket($0) },
+                    isActionLocked: {
+                        SafetyAdvisor.assess(path: $0.path).isLockedByDefault
+                            || $0.path == viewModel.scannedRootNode?.path
+                    },
                     onSelect: { viewModel.focusedNode = $0 },
                     onDrillDown: { viewModel.drillInto($0) },
                     onToggleBasket: { viewModel.toggleBasket(for: $0) },

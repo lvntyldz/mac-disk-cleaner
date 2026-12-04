@@ -10,6 +10,7 @@ struct TreemapView: View {
     let nodes: [DiskNode]
     let focusedNode: DiskNode?
     let isInBasket: (DiskNode) -> Bool
+    let isActionLocked: (DiskNode) -> Bool
     let onSelect: (DiskNode) -> Void
     let onDrillDown: (DiskNode) -> Void
     let onToggleBasket: (DiskNode) -> Void
@@ -65,6 +66,7 @@ struct TreemapView: View {
                                     systemImage: isInBasket(item.node) ? "minus.circle" : "plus.circle"
                                 )
                             }
+                            .disabled(isActionLocked(item.node))
                             Button {
                                 onRevealInFinder(item.node)
                             } label: {
@@ -76,6 +78,7 @@ struct TreemapView: View {
                             } label: {
                                 Label("Move to Trash", systemImage: "trash")
                             }
+                            .disabled(isActionLocked(item.node))
                         }
                     }
                 }

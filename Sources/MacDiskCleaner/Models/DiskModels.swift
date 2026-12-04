@@ -135,6 +135,7 @@ struct CleanupRecord: Identifiable, Sendable {
 struct VolumeStatus: Sendable {
     let totalBytes: Int64
     let availableBytes: Int64
+    var volumeName: String = "your disk"
 
     var usedBytes: Int64 {
         max(0, totalBytes - availableBytes)
@@ -184,9 +185,12 @@ enum ByteFormatting {
 
     static func compactGB(_ bytes: Int64) -> String {
         let gb = Double(max(0, bytes)) / 1_000_000_000.0
-        if gb >= 10 {
-            return String(format: "%.0f GB", gb)
+        if gb >= 1000 {
+            return String(format: "%.1f TB", locale: .current, gb / 1000)
         }
-        return String(format: "%.1f GB", gb)
+        if gb >= 10 {
+            return String(format: "%.0f GB", locale: .current, gb)
+        }
+        return String(format: "%.1f GB", locale: .current, gb)
     }
 }

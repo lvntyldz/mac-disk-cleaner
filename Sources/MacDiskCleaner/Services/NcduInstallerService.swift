@@ -179,7 +179,7 @@ enum NcduInstallerService {
                     continuation.resume(returning: ())
                 } else {
                     let message = String(data: stderrData, encoding: .utf8)?
-                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? "Kod \(process.terminationStatus)"
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? "Exit code \(process.terminationStatus)"
                     continuation.resume(throwing: NcduInstallerError.commandFailed(message))
                 }
             }

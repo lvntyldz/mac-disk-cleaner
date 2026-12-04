@@ -82,7 +82,7 @@ struct DiskStatusCard: View {
             ProgressView(value: status.usedRatio)
                 .tint(status.healthColor)
 
-            Text("of \(ByteFormatting.compactGB(status.totalBytes)) on Macintosh HD")
+            Text("of \(ByteFormatting.compactGB(status.totalBytes)) on \(status.volumeName)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

@@ -21,7 +21,8 @@ enum DiskCleanupService {
         let keys: Set<URLResourceKey> = [
             .volumeTotalCapacityKey,
             .volumeAvailableCapacityForImportantUsageKey,
-            .volumeAvailableCapacityKey
+            .volumeAvailableCapacityKey,
+            .volumeLocalizedNameKey
         ]
         guard let values = try? homeURL.resourceValues(forKeys: keys) else {
             return .placeholder
@@ -34,7 +35,11 @@ enum DiskCleanupService {
         } else {
             available = Int64(values.volumeAvailableCapacity ?? 0)
         }
-        return VolumeStatus(totalBytes: total, availableBytes: available)
+        return VolumeStatus(
+            totalBytes: total,
+            availableBytes: available,
+            volumeName: values.volumeLocalizedName ?? "your disk"
+        )
     }
 
     static func deleteItem(
@@ -43,7 +48,8 @@ enum DiskCleanupService {
         allowProtectedOverride: Bool = false
     ) throws {
         let expanded = (path as NSString).expandingTildeInPath
-        guard FileManager.default.fileExists(atPath: expanded) else {
+        // attributesOfItem does not follow symbolic links, so a broken link can still be removed.
+        guard (try? FileManager.default.attributesOfItem(atPath: expanded)) != nil else {
             throw DiskCleanupError.itemNotFound(expanded)
         }
 
