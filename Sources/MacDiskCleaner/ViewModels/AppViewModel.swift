@@ -99,6 +99,11 @@ final class AppViewModel: ObservableObject {
         setupInitialDeveloperTargets()
         DiskNotificationService.shared.configureAndNotifyOnStartup(status: volumeStatus)
         startAutoCleanScheduler()
+        UpdateService.shared.start { [weak self] in
+            guard let self else { return false }
+            return self.isScanningExplorer || self.isScanningDeveloperTargets
+                || self.isInstallingNcdu || self.isRefreshingAutoCleanSizes
+        }
         Task {
             if self.ncduBinaryPath == nil {
                 await self.installNcduIfNeeded(silentFailure: true)

@@ -18,6 +18,7 @@ A small (~1.7 MB) macOS app that shows what uses your disk space and helps you c
 - **Menu bar:** Shows your free space all the time and has a quick cleanup button. The app can start at login.
 - **Alerts:** Sends a notification when free space drops below 15%, 10%, 5%, 3% or 1%.
 - **Trash first:** Files go to the macOS Trash, so you can get them back. Permanent delete always asks first.
+- **Updates itself:** The app checks GitHub for new versions, downloads them and installs them when you are not using it (or when you quit). You can also use **Check for Updates** in the menu bar.
 
 ## Safety Labels
 

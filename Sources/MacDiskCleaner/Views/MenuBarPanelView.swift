@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MenuBarPanelView: View {
     @ObservedObject var viewModel: AppViewModel
+    @ObservedObject private var updater = UpdateService.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -26,6 +27,9 @@ struct MenuBarPanelView: View {
                     icon: "calendar.badge.clock"
                 ) {
                     openDashboard(section: .autoClean)
+                }
+                if updater.canUpdateItself {
+                    updateRow
                 }
             }
 
@@ -97,6 +101,28 @@ struct MenuBarPanelView: View {
         NSApp.setActivationPolicy(.regular)
         openWindow(id: "main-window")
         NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+private extension MenuBarPanelView {
+    @ViewBuilder
+    var updateRow: some View {
+        switch updater.state {
+        case .readyToInstall(let version):
+            MenuBarRow(title: "Restart to Update", detail: "v\(version)", icon: "arrow.down.circle.fill") {
+                updater.installAndRestart()
+            }
+        case .downloading(let version):
+            MenuBarRow(title: "Downloading Update…", detail: "v\(version)", icon: "arrow.down.circle") {}
+                .disabled(true)
+        case .checking:
+            MenuBarRow(title: "Checking for Updates…", icon: "arrow.triangle.2.circlepath") {}
+                .disabled(true)
+        default:
+            MenuBarRow(title: "Check for Updates", detail: "v\(updater.currentVersion)", icon: "arrow.triangle.2.circlepath") {
+                Task { await updater.checkForUpdates() }
+            }
+        }
     }
 }
 

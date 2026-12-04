@@ -9,6 +9,9 @@ APP_BUNDLE="$PROJECT_DIR/dist/$APP_NAME.app"
 INSTALL_APP="/Applications/$APP_NAME.app"
 LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
 LAUNCH_AGENT_PLIST="$LAUNCH_AGENTS_DIR/${BUNDLE_ID}.plist"
+# APP_VERSION and APP_BUILD can be set from outside (the release workflow does this).
+APP_VERSION="${APP_VERSION:-1.2.0}"
+APP_BUILD="${APP_BUILD:-2}"
 
 # --bundle-only: only build dist/MacDiskCleaner.app (no install, no LaunchAgent).
 # --universal:   build one app that runs on both Apple Silicon and Intel Macs.
@@ -33,6 +36,7 @@ fi
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS"
 mkdir -p "$APP_BUNDLE/Contents/Resources"
+cp "$PROJECT_DIR/Assets/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 
 cp "$BUILD_DIR/$APP_NAME" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 chmod +x "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
@@ -54,12 +58,14 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
     <string>6.0</string>
     <key>CFBundleName</key>
     <string>Mac Disk Cleaner</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>${APP_BUILD}</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>

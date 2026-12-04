@@ -31,8 +31,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 if !hasVisibleDashboard {
                     NSApp.setActivationPolicy(.accessory)
+                    UpdateService.shared.installIfIdle()
                 }
             }
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            UpdateService.shared.installOnQuit()
         }
     }
 
