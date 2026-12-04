@@ -4,8 +4,8 @@ import SwiftUI
 
 enum SidebarSection: String, CaseIterable, Identifiable {
     case quickClean
-    case autoClean
     case explorer
+    case autoClean
     case history
 
     var id: String { rawValue }
@@ -13,24 +13,24 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .quickClean:
-            return "Developer Quick Scan"
-        case .autoClean:
-            return "Auto Clean"
+            return "Clean Up"
         case .explorer:
-            return "ncdu Disk Explorer"
+            return "Explore Disk"
+        case .autoClean:
+            return "Schedules"
         case .history:
-            return "Cleanup History"
+            return "History"
         }
     }
 
     var icon: String {
         switch self {
         case .quickClean:
-            return "sparkles.rectangle.stack.fill"
+            return "sparkles"
+        case .explorer:
+            return "magnifyingglass"
         case .autoClean:
             return "calendar.badge.clock"
-        case .explorer:
-            return "chart.pie.fill"
         case .history:
             return "clock.arrow.circlepath"
         }
@@ -38,20 +38,17 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 }
 
 enum ExplorerLayoutMode: String, CaseIterable, Identifiable {
-    case split
-    case listOnly
-    case treemapOnly
+    case list
+    case map
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .split:
-            return "List + Map"
-        case .listOnly:
+        case .list:
             return "List"
-        case .treemapOnly:
-            return "Space Map"
+        case .map:
+            return "Map"
         }
     }
 }
@@ -59,7 +56,7 @@ enum ExplorerLayoutMode: String, CaseIterable, Identifiable {
 @MainActor
 final class AppViewModel: ObservableObject {
     @Published var selectedSection: SidebarSection = .quickClean
-    @Published var explorerLayout: ExplorerLayoutMode = .split
+    @Published var explorerLayout: ExplorerLayoutMode = .list
 
     @Published var volumeStatus: VolumeStatus = DiskCleanupService.currentVolumeStatus()
     @Published var ncduBinaryPath: String? = NcduScanner.resolveBinaryPath()
@@ -367,7 +364,7 @@ final class AppViewModel: ObservableObject {
         explorerScanner.cancelActiveScan()
 
         isScanningExplorer = true
-        explorerProgressText = "Starting: \((expanded as NSString).lastPathComponent)"
+        explorerProgressText = "Starting…"
 
         explorerScanTask = Task { [weak self] in
             guard let strongSelf = self else { return }
@@ -376,7 +373,7 @@ final class AppViewModel: ObservableObject {
                     Task { @MainActor [weak self] in
                         guard let self else { return }
                         let streamSize = ByteFormatting.string(progress.bytesRead)
-                        self.explorerProgressText = "Scanning (\(streamSize) of data) • \(progress.latestItemName)"
+                        self.explorerProgressText = "\(streamSize) read · \(progress.latestItemName)"
                     }
                 }
                 guard !Task.isCancelled else { return }
@@ -411,7 +408,7 @@ final class AppViewModel: ObservableObject {
     func chooseAndScanDirectory() {
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
-        panel.title = "Choose a Folder to Scan with ncdu"
+        panel.title = "Choose a Folder to Scan"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -444,8 +441,8 @@ final class AppViewModel: ObservableObject {
         let assessment = SafetyAdvisor.assess(path: node.path)
         if assessment.isLockedByDefault {
             showAlert(
-                title: "Protected Folder Locked",
-                message: "The folder '\(node.name)' (\(assessment.category)) is locked to prevent data loss.\n\n\(assessment.explanation)"
+                title: "This Folder Is Locked",
+                message: "The folder '\(node.name)' (\(assessment.category)) is locked to protect your data.\n\n\(assessment.explanation)"
             )
             return
         }
@@ -610,8 +607,8 @@ final class AppViewModel: ObservableObject {
         let assessment = SafetyAdvisor.assess(path: expanded)
         if assessment.isLockedByDefault {
             showAlert(
-                title: "Cannot Add Protected Folder",
-                message: "The folder '\((expanded as NSString).lastPathComponent)' (\(assessment.category)) cannot be added to Auto Clean, to prevent data loss."
+                title: "This Folder Is Locked",
+                message: "The folder '\((expanded as NSString).lastPathComponent)' (\(assessment.category)) is locked to protect your data, so it cannot be cleaned on a schedule."
             )
             return
         }
@@ -636,7 +633,7 @@ final class AppViewModel: ObservableObject {
             deferIfAppRunning: true,
             createdAt: Date(),
             lastCleanedAt: nil,
-            lastStatusNote: "Added to Auto Clean",
+            lastStatusNote: "Just added",
             totalFreedBytes: 0
         )
 
@@ -650,7 +647,7 @@ final class AppViewModel: ObservableObject {
     func chooseFolderForAutoClean() {
         NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
-        panel.title = "Choose a Folder for Auto Clean"
+        panel.title = "Choose a Folder to Clean on a Schedule"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -752,7 +749,7 @@ final class AppViewModel: ObservableObject {
 
         guard FileManager.default.fileExists(atPath: rule.path) else {
             mutable.lastCleanedAt = Date()
-            mutable.lastStatusNote = "Folder is already clean (does not exist)"
+            mutable.lastStatusNote = "folder not found"
             return (mutable, 0)
         }
 
@@ -761,18 +758,18 @@ final class AppViewModel: ObservableObject {
 
         if !ignoreMinSize && rule.minSizeBytes > 0 && currentSize < rule.minSizeBytes {
             mutable.lastCleanedAt = Date()
-            mutable.lastStatusNote = "Below the limit (\(ByteFormatting.string(currentSize))), skipped"
+            mutable.lastStatusNote = "skipped, only \(ByteFormatting.string(currentSize))"
             return (mutable, 0)
         }
 
         guard currentSize > 0 else {
             mutable.lastCleanedAt = Date()
-            mutable.lastStatusNote = "Folder is empty (0 B)"
+            mutable.lastStatusNote = "already empty"
             return (mutable, 0)
         }
 
         do {
-            let count = try DiskCleanupService.cleanWatchedTarget(at: rule.path, mode: rule.deletionMode)
+            let count = try DiskCleanupService.cleanWatchedTarget(at: rule.path, mode: .trash)
             mutable.lastCleanedAt = Date()
             if count > 0 {
                 mutable.totalFreedBytes += currentSize
@@ -782,14 +779,14 @@ final class AppViewModel: ObservableObject {
                     name: "\(rule.title) (Auto)",
                     originalPath: rule.path,
                     freedBytes: currentSize,
-                    mode: rule.deletionMode
+                    mode: .trash
                 )
                 cleanupHistory.insert(record, at: 0)
                 totalSessionFreedBytes += currentSize
                 refreshVolumeStatus()
                 return (mutable, currentSize)
             } else {
-                mutable.lastStatusNote = "Nothing to clean"
+                mutable.lastStatusNote = "nothing to clean"
                 return (mutable, 0)
             }
         } catch {

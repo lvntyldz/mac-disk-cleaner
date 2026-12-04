@@ -61,7 +61,7 @@ struct TreemapView: View {
                                 onToggleBasket(item.node)
                             } label: {
                                 Label(
-                                    isInBasket(item.node) ? "Remove from Cleanup Basket" : "Add to Cleanup Basket",
+                                    isInBasket(item.node) ? "Remove from Selection" : "Add to Selection",
                                     systemImage: isInBasket(item.node) ? "minus.circle" : "plus.circle"
                                 )
                             }

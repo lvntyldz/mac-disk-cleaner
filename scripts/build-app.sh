@@ -10,6 +10,12 @@ INSTALL_APP="/Applications/$APP_NAME.app"
 LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
 LAUNCH_AGENT_PLIST="$LAUNCH_AGENTS_DIR/${BUNDLE_ID}.plist"
 
+# --bundle-only: only build dist/MacDiskCleaner.app (no install, no LaunchAgent).
+BUNDLE_ONLY=false
+if [ "${1:-}" = "--bundle-only" ]; then
+    BUNDLE_ONLY=true
+fi
+
 cd "$PROJECT_DIR"
 swift build -c release
 
@@ -52,6 +58,11 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
 EOF
 
 codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+
+if [ "$BUNDLE_ONLY" = true ]; then
+    echo "App bundle created at: $APP_BUNDLE"
+    exit 0
+fi
 
 TARGET_EXEC="$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 if [ -w "/Applications" ]; then

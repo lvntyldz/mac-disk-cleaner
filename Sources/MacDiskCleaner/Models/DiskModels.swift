@@ -14,11 +14,11 @@ enum SafetyLevel: String, CaseIterable, Identifiable, Sendable {
         case .safe:
             return "Safe"
         case .caution:
-            return "Caution"
+            return "Check First"
         case .protected:
-            return "Risky • Locked"
+            return "Locked"
         case .neutral:
-            return "Standard"
+            return "Other"
         }
     }
 

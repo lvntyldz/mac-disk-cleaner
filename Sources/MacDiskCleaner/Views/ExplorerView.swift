@@ -6,158 +6,134 @@ struct ExplorerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            explorerToolbar
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-
-            Divider()
-
             if viewModel.isScanningExplorer {
                 scanningPlaceholder
             } else if viewModel.currentNode != nil {
+                toolbar
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                Divider()
                 HSplitView {
-                    mainExplorerBody
-                        .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
-
+                    mainBody
+                        .frame(minWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
                     inspectorPane
-                        .frame(width: 295)
+                        .frame(minWidth: 250, idealWidth: 270, maxWidth: 320)
                 }
             } else {
-                emptyExplorerState
+                emptyState
             }
 
             if !viewModel.basketItems.isEmpty {
                 Divider()
-                basketActionBar
+                basketBar
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
             }
         }
         .confirmationDialog(
-            "Delete \(viewModel.basketItems.count) items in the Cleanup Basket permanently?",
+            "Delete \(viewModel.basketItems.count) items for good?",
             isPresented: $isConfirmingPermanentBasketDelete,
             titleVisibility: .visible
         ) {
-            Button("Delete Permanently (\(ByteFormatting.string(viewModel.basketTotalBytes)))", role: .destructive) {
+            Button("Delete \(ByteFormatting.string(viewModel.basketTotalBytes))", role: .destructive) {
                 viewModel.cleanBasket(mode: .permanent)
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Permanently deleted files do not go to the Trash. You cannot get them back.")
+            Text("These files will not go to the Trash. You cannot get them back.")
         }
     }
 
-    private var explorerToolbar: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                Button {
-                    viewModel.navigateUp()
-                } label: {
-                    Image(systemName: "chevron.up")
-                }
-                .disabled(viewModel.breadcrumbNodes.count < 2)
-                .help("Go to Parent Folder")
+    // MARK: - Toolbar
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(Array(viewModel.breadcrumbNodes.enumerated()), id: \.element.id) { idx, crumb in
-                            if idx > 0 {
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                            }
-                            Button {
-                                viewModel.drillInto(crumb)
-                            } label: {
-                                Text(crumb.name)
-                                    .font(.subheadline.weight(idx == viewModel.breadcrumbNodes.count - 1 ? .bold : .regular))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        idx == viewModel.breadcrumbNodes.count - 1
-                                            ? Color.accentColor.opacity(0.15)
-                                            : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 6)
-                                    )
-                            }
+    private var toolbar: some View {
+        HStack(spacing: 10) {
+            Button {
+                viewModel.navigateUp()
+            } label: {
+                Image(systemName: "chevron.left")
+            }
+            .disabled(viewModel.breadcrumbNodes.count < 2)
+            .help("Back")
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    let crumbs = viewModel.breadcrumbNodes
+                    ForEach(Array(crumbs.enumerated()), id: \.element.id) { idx, crumb in
+                        if idx > 0 {
+                            Image(systemName: "chevron.right")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        Button(crumb.name) { viewModel.drillInto(crumb) }
                             .buttonStyle(.plain)
-                        }
+                            .fontWeight(idx == crumbs.count - 1 ? .semibold : .regular)
+                            .foregroundStyle(idx == crumbs.count - 1 ? .primary : .secondary)
+                            .padding(.horizontal, 4)
                     }
-                }
-
-                Spacer()
-
-                Picker("View", selection: $viewModel.explorerLayout) {
-                    ForEach(ExplorerLayoutMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 270)
-
-                Button {
-                    viewModel.chooseAndScanDirectory()
-                } label: {
-                    Label("Choose Folder...", systemImage: "folder.badge.plus")
                 }
             }
 
-            HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField("Filter this folder...", text: $viewModel.explorerSearchQuery)
-                        .textFieldStyle(.plain)
-                    if !viewModel.explorerSearchQuery.isEmpty {
-                        Button {
-                            viewModel.explorerSearchQuery = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7))
-                .frame(maxWidth: 260)
+            if let current = viewModel.currentNode {
+                Text(ByteFormatting.string(current.effectiveSize))
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            }
 
-                FilterChip(title: "All", isSelected: viewModel.safetyFilter == nil, color: .accentColor) {
-                    viewModel.safetyFilter = nil
-                }
-                FilterChip(title: "Safe", isSelected: viewModel.safetyFilter == .safe, color: .green) {
-                    viewModel.safetyFilter = (viewModel.safetyFilter == .safe) ? nil : .safe
-                }
-                FilterChip(title: "Caution", isSelected: viewModel.safetyFilter == .caution, color: .orange) {
-                    viewModel.safetyFilter = (viewModel.safetyFilter == .caution) ? nil : .caution
-                }
-                FilterChip(title: "Risky • Locked", isSelected: viewModel.safetyFilter == .protected, color: .red) {
-                    viewModel.safetyFilter = (viewModel.safetyFilter == .protected) ? nil : .protected
-                }
+            TextField("Search", text: $viewModel.explorerSearchQuery)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 160)
 
-                Spacer()
+            Picker("", selection: $viewModel.explorerLayout) {
+                ForEach(ExplorerLayoutMode.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
 
-                if let current = viewModel.currentNode {
-                    Text("Total: \(ByteFormatting.string(current.effectiveSize)) • \(current.children.count) items")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                }
+            Button {
+                viewModel.chooseAndScanDirectory()
+            } label: {
+                Label("Scan Folder…", systemImage: "folder")
             }
         }
     }
+
+    // MARK: - List / Map
 
     @ViewBuilder
-    private var mainExplorerBody: some View {
+    private var mainBody: some View {
         let children = viewModel.displayedChildren
         let parentTotal = max(1, viewModel.currentNode?.effectiveSize ?? 1)
 
-        switch viewModel.explorerLayout {
-        case .split:
-            VSplitView {
-                nodeListView(children: children, parentTotal: parentTotal)
-                    .frame(minHeight: 190)
-
+        if children.isEmpty {
+            ContentUnavailableView(
+                viewModel.explorerSearchQuery.isEmpty ? "This Folder Is Empty" : "No Results",
+                systemImage: viewModel.explorerSearchQuery.isEmpty ? "folder" : "magnifyingglass"
+            )
+        } else {
+            switch viewModel.explorerLayout {
+            case .list:
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(children) { item in
+                            ExplorerNodeRow(
+                                node: item,
+                                parentSize: parentTotal,
+                                isFocused: viewModel.focusedNode?.id == item.id,
+                                inBasket: viewModel.isInBasket(item),
+                                onSelect: { viewModel.focusedNode = item },
+                                onDrillDown: { viewModel.drillInto(item) },
+                                onToggleBasket: { viewModel.toggleBasket(for: item) },
+                                onReveal: { DiskCleanupService.revealInFinder(path: item.path) },
+                                onTrash: { viewModel.deleteSingleNode(item, mode: .trash) }
+                            )
+                        }
+                    }
+                    .padding(8)
+                }
+            case .map:
                 TreemapView(
                     nodes: children,
                     focusedNode: viewModel.focusedNode,
@@ -168,185 +144,68 @@ struct ExplorerView: View {
                     onRevealInFinder: { DiskCleanupService.revealInFinder(path: $0.path) },
                     onMoveToTrash: { viewModel.deleteSingleNode($0, mode: .trash) }
                 )
-                .padding(8)
-                .frame(minHeight: 180)
+                .padding(10)
             }
-        case .listOnly:
-            nodeListView(children: children, parentTotal: parentTotal)
-        case .treemapOnly:
-            TreemapView(
-                nodes: children,
-                focusedNode: viewModel.focusedNode,
-                isInBasket: { viewModel.isInBasket($0) },
-                onSelect: { viewModel.focusedNode = $0 },
-                onDrillDown: { viewModel.drillInto($0) },
-                onToggleBasket: { viewModel.toggleBasket(for: $0) },
-                onRevealInFinder: { DiskCleanupService.revealInFinder(path: $0.path) },
-                onMoveToTrash: { viewModel.deleteSingleNode($0, mode: .trash) }
-            )
-            .padding(10)
         }
     }
 
-    private func nodeListView(children: [DiskNode], parentTotal: Int64) -> some View {
-        ScrollView {
-            LazyVStack(spacing: 4) {
-                ForEach(children) { item in
-                    ExplorerNodeRow(
-                        node: item,
-                        parentSize: parentTotal,
-                        isFocused: viewModel.focusedNode?.id == item.id,
-                        inBasket: viewModel.isInBasket(item),
-                        onSelect: { viewModel.focusedNode = item },
-                        onDrillDown: { viewModel.drillInto(item) },
-                        onToggleBasket: { viewModel.toggleBasket(for: item) },
-                        onReveal: { DiskCleanupService.revealInFinder(path: item.path) },
-                        onTrash: { viewModel.deleteSingleNode(item, mode: .trash) }
-                    )
-                }
-            }
-            .padding(10)
-        }
-    }
+    // MARK: - Inspector
 
     private var inspectorPane: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Smart Safety Guide")
-                    .font(.headline)
+            if let node = viewModel.focusedNode ?? viewModel.currentNode {
+                let assessment = SafetyAdvisor.assess(path: node.path)
+                let runningApps = SafetyAdvisor.runningRelatedApps(for: assessment)
+                let isLocked = assessment.isLockedByDefault
+                let isScanRoot = node.path == viewModel.scannedRootNode?.path
 
-                if let node = viewModel.focusedNode ?? viewModel.currentNode {
-                    let assessment = SafetyAdvisor.assess(path: node.path)
-                    let runningApps = SafetyAdvisor.runningRelatedApps(for: assessment)
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Image(systemName: node.isDirectory ? "folder.fill" : "doc.fill")
+                            .font(.system(size: 28))
+                            .foregroundStyle(assessment.level.tintColor)
+                        Text(node.name)
+                            .font(.headline)
+                            .lineLimit(3)
+                        Text(ByteFormatting.string(node.effectiveSize))
+                            .font(.title2.weight(.semibold).monospacedDigit())
+                    }
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
-                            Image(systemName: node.isDirectory ? "folder.fill" : "doc.fill")
-                                .font(.title2)
-                                .foregroundStyle(assessment.level.tintColor)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(node.name)
-                                    .font(.headline)
-                                    .lineLimit(2)
-                                Text(ByteFormatting.string(node.effectiveSize))
-                                    .font(.system(.subheadline, design: .rounded).weight(.bold))
-                                    .foregroundStyle(.secondary)
-                            }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            SafetyBadgePill(level: assessment.level)
+                            Text(assessment.category)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
                         }
-
-                        SafetyBadgePill(level: assessment.level)
-
-                        Text(assessment.category)
-                            .font(.subheadline.weight(.semibold))
-
                         Text(assessment.explanation)
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                    }
 
-                        if !runningApps.isEmpty {
-                            HStack(spacing: 6) {
-                                Image(systemName: "exclamationmark.bubble.fill")
-                                    .foregroundStyle(.orange)
-                                Text("\(runningApps.joined(separator: ", ")) is open now. Please close the app before you delete.")
-                                    .font(.caption)
-                            }
-                            .padding(8)
-                            .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
-                        }
+                    if !runningApps.isEmpty {
+                        Label("\(runningApps.joined(separator: ", ")) is open. Close it before you delete.",
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
 
-                        if let cmd = assessment.suggestedTerminalCommand {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Suggested Terminal Command:")
-                                    .font(.caption.weight(.semibold))
-                                Text(cmd)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .textSelection(.enabled)
-                                    .padding(6)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                            }
+                    if let cmd = assessment.suggestedTerminalCommand {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Better way to clean:")
+                                .font(.caption.weight(.semibold))
+                            Text(cmd)
+                                .font(.system(size: 11, design: .monospaced))
+                                .textSelection(.enabled)
+                                .padding(6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
                         }
                     }
-                    .padding(12)
-                    .background(.quaternary.opacity(0.32), in: RoundedRectangle(cornerRadius: 10))
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Details")
-                            .font(.subheadline.weight(.semibold))
-                        LabeledContent("Size on Disk", value: ByteFormatting.string(node.diskSize))
-                            .font(.caption)
-                        LabeledContent("File Size", value: ByteFormatting.string(node.apparentSize))
-                            .font(.caption)
-                        LabeledContent("Total Items", value: "\(node.itemCount)")
-                            .font(.caption)
-
-                        Text(node.path)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                            .padding(.top, 4)
-                    }
-                    .padding(12)
-                    .background(.quaternary.opacity(0.2), in: RoundedRectangle(cornerRadius: 10))
 
                     VStack(spacing: 8) {
-                        if node.isDirectory && node.path != viewModel.currentDirectoryPath {
-                            Button {
-                                viewModel.drillInto(node)
-                            } label: {
-                                Label("Open Folder", systemImage: "arrow.right.circle.fill")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .controlSize(.regular)
-                        }
-
-                        Button {
-                            viewModel.toggleBasket(for: node)
-                        } label: {
-                            Label(
-                                viewModel.isInBasket(node) ? "Remove from Basket" : "Add to Cleanup Basket",
-                                systemImage: viewModel.isInBasket(node) ? "minus.circle.fill" : "plus.circle.fill"
-                            )
-                            .frame(maxWidth: .infinity)
-                        }
-                        .disabled(assessment.isLockedByDefault)
-
-                        if node.isDirectory {
-                            Button {
-                                viewModel.addAutoCleanRule(
-                                    title: node.name,
-                                    path: node.path,
-                                    interval: .weekly,
-                                    minSizeBytes: AutoCleanMinSizeOption.anySize.rawValue
-                                )
-                                viewModel.selectedSection = .autoClean
-                            } label: {
-                                Label(
-                                    viewModel.hasAutoCleanRule(for: node.path) ? "In Auto Clean (Edit)" : "Add to Weekly Auto Clean",
-                                    systemImage: "calendar.badge.clock"
-                                )
-                                .frame(maxWidth: .infinity)
-                            }
-                            .disabled(assessment.isLockedByDefault)
-                        }
-
-                        HStack(spacing: 8) {
-                            Button {
-                                DiskCleanupService.revealInFinder(path: node.path)
-                            } label: {
-                                Label("Finder", systemImage: "folder")
-                                    .frame(maxWidth: .infinity)
-                            }
-
-                            Button {
-                                DiskCleanupService.openInTerminal(path: node.path)
-                            } label: {
-                                Label("Terminal", systemImage: "terminal")
-                                    .frame(maxWidth: .infinity)
-                            }
-                        }
-
                         Button(role: .destructive) {
                             viewModel.deleteSingleNode(node, mode: .trash)
                         } label: {
@@ -354,106 +213,164 @@ struct ExplorerView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.red)
-                        .disabled(assessment.isLockedByDefault || node.path == viewModel.scannedRootNode?.path)
+                        .controlSize(.large)
+                        .disabled(isLocked || isScanRoot)
+
+                        Button {
+                            viewModel.toggleBasket(for: node)
+                        } label: {
+                            Text(viewModel.isInBasket(node) ? "Remove from Selection" : "Add to Selection")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .disabled(isLocked || isScanRoot)
+
+                        Menu {
+                            if node.isDirectory && node.path != viewModel.currentDirectoryPath {
+                                Button("Open Folder") { viewModel.drillInto(node) }
+                            }
+                            Button("Show in Finder") { DiskCleanupService.revealInFinder(path: node.path) }
+                            Button("Open in Terminal") { DiskCleanupService.openInTerminal(path: node.path) }
+                            if node.isDirectory {
+                                Divider()
+                                Button(viewModel.hasAutoCleanRule(for: node.path) ? "Edit Schedule" : "Clean Every Week") {
+                                    viewModel.addAutoCleanRule(
+                                        title: node.name,
+                                        path: node.path,
+                                        interval: .weekly,
+                                        minSizeBytes: AutoCleanMinSizeOption.anySize.rawValue
+                                    )
+                                    viewModel.selectedSection = .autoClean
+                                }
+                                .disabled(isLocked)
+                            }
+                        } label: {
+                            Text("More")
+                                .frame(maxWidth: .infinity)
+                        }
+
+                        if isLocked {
+                            Text("This item is locked to protect your data.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                } else {
-                    Text("Select a folder from the list or the map to see details.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+
+                    Text(node.path)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .textSelection(.enabled)
                 }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(14)
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
+    // MARK: - States
+
     private var scanningPlaceholder: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
             ProgressView()
                 .controlSize(.large)
-            Text("ncdu Disk Scan Running...")
-                .font(.headline)
+            Text("Scanning…")
+                .font(.title3.weight(.semibold))
             Text(viewModel.explorerProgressText)
                 .font(.caption.monospaced())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            Button("Cancel Scan") {
-                viewModel.cancelExplorerScan()
-            }
-            .padding(.top, 4)
+                .frame(maxWidth: 420)
+            Button("Cancel") { viewModel.cancelExplorerScan() }
+                .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var emptyExplorerState: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "externaldrive.badge.magnifyingglass")
-                .font(.system(size: 46))
-                .foregroundStyle(.secondary)
-            Text("ncdu Disk Explorer")
-                .font(.title2.bold())
-            Text("Pick a quick folder from the left menu, or scan any folder with ncdu. Then look at it in the tree list and in the Space Map.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 440)
+    private var emptyState: some View {
+        VStack(spacing: 24) {
+            VStack(spacing: 6) {
+                Text("What do you want to look at?")
+                    .font(.title2.bold())
+                Text("Scan a folder to see what takes up space inside it.")
+                    .foregroundStyle(.secondary)
+            }
 
-            HStack(spacing: 10) {
-                Button {
-                    viewModel.startExplorerScan(path: "\(NSHomeDirectory())/Library")
-                } label: {
-                    Label("Scan ~/Library", systemImage: "books.vertical.fill")
-                }
-                .buttonStyle(.borderedProminent)
-
-                Button {
+            HStack(spacing: 12) {
+                ScanTile(title: "Home Folder", icon: "house") {
                     viewModel.startExplorerScan(path: NSHomeDirectory())
-                } label: {
-                    Label("Scan Home (~)", systemImage: "house.fill")
                 }
-
-                Button {
+                ScanTile(title: "Library", icon: "books.vertical") {
+                    viewModel.startExplorerScan(path: "\(NSHomeDirectory())/Library")
+                }
+                ScanTile(title: "Downloads", icon: "arrow.down.circle") {
+                    viewModel.startExplorerScan(path: "\(NSHomeDirectory())/Downloads")
+                }
+                ScanTile(title: "Other Folder…", icon: "folder") {
                     viewModel.chooseAndScanDirectory()
-                } label: {
-                    Label("Choose Folder...", systemImage: "folder.badge.plus")
                 }
             }
         }
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var basketActionBar: some View {
-        HStack(spacing: 14) {
-            Image(systemName: "basket.fill")
-                .foregroundStyle(Color.accentColor)
-            Text("Cleanup Basket: \(viewModel.basketItems.count) items")
-                .font(.subheadline.weight(.semibold))
-            Text("(\(ByteFormatting.string(viewModel.basketTotalBytes)) to free)")
-                .font(.subheadline)
+    private var basketBar: some View {
+        HStack(spacing: 12) {
+            Text("\(viewModel.basketItems.count) selected")
+                .font(.headline)
+            Text(ByteFormatting.string(viewModel.basketTotalBytes))
                 .foregroundStyle(.secondary)
 
             Spacer()
 
-            Button("Empty Basket") {
-                viewModel.clearBasket()
+            Button("Clear") { viewModel.clearBasket() }
+
+            Menu {
+                Button("Delete Permanently…", role: .destructive) {
+                    isConfirmingPermanentBasketDelete = true
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
             }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
 
             Button {
                 viewModel.cleanBasket(mode: .trash)
             } label: {
-                Label("Move to Trash", systemImage: "trash.fill")
+                Label("Move to Trash", systemImage: "trash")
             }
             .buttonStyle(.borderedProminent)
-            .tint(.green)
-
-            Button(role: .destructive) {
-                isConfirmingPermanentBasketDelete = true
-            } label: {
-                Label("Delete Permanently", systemImage: "xmark.bin.fill")
-            }
         }
-        .background(.ultraThinMaterial)
+    }
+}
+
+private struct ScanTile: View {
+    let title: String
+    let icon: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 26))
+                    .foregroundStyle(Color.accentColor)
+                Text(title)
+                    .font(.callout.weight(.medium))
+            }
+            .frame(width: 130, height: 100)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isHovered ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.08))
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }
 
@@ -470,71 +387,65 @@ private struct ExplorerNodeRow: View {
 
     var body: some View {
         let assessment = SafetyAdvisor.assess(path: node.path)
+        let isLocked = assessment.isLockedByDefault
         let ratio = min(1.0, max(0.0, Double(node.effectiveSize) / Double(max(1, parentSize))))
 
         HStack(spacing: 10) {
-            Button(action: onToggleBasket) {
-                Image(systemName: assessment.isLockedByDefault ? "lock.fill" : (inBasket ? "checkmark.circle.fill" : "circle"))
-                    .foregroundStyle(
-                        assessment.isLockedByDefault
-                            ? .red.opacity(0.75)
-                            : (inBasket ? Color.accentColor : .secondary)
-                    )
+            if isLocked {
+                Image(systemName: "lock.fill")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
+                    .help("Locked to protect your data")
+            } else {
+                Toggle("", isOn: Binding(get: { inBasket }, set: { _ in onToggleBasket() }))
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
+                    .frame(width: 16)
             }
-            .buttonStyle(.plain)
 
-            Image(systemName: node.isDirectory ? "folder.fill" : "doc.fill")
-                .foregroundStyle(assessment.level.tintColor)
+            Image(systemName: node.isDirectory ? "folder.fill" : "doc")
+                .foregroundStyle(node.isDirectory ? Color.accentColor : .secondary)
+                .frame(width: 18)
 
             Text(node.name)
-                .font(.system(size: 13, weight: isFocused ? .semibold : .regular))
                 .lineLimit(1)
+                .truncationMode(.middle)
 
-            if assessment.level != .neutral {
+            if assessment.level == .safe || assessment.level == .caution {
                 SafetyBadgePill(level: assessment.level)
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
+                    Capsule().fill(Color.secondary.opacity(0.12))
                     Capsule()
-                        .fill(Color.secondary.opacity(0.14))
-                    Capsule()
-                        .fill(assessment.level.tintColor.opacity(0.72))
-                        .frame(width: max(3, geo.size.width * ratio))
+                        .fill(Color.accentColor.opacity(0.6))
+                        .frame(width: max(2, geo.size.width * ratio))
                 }
             }
-            .frame(width: 90, height: 7)
+            .frame(width: 70, height: 5)
 
             Text(ByteFormatting.string(node.effectiveSize))
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .frame(width: 82, alignment: .trailing)
+                .font(.callout.monospacedDigit())
+                .frame(width: 76, alignment: .trailing)
 
-            if node.isDirectory {
-                Button(action: onDrillDown) {
-                    Image(systemName: "chevron.right.circle")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Open Folder")
-            } else {
-                Color.clear.frame(width: 16, height: 16)
-            }
+            Image(systemName: "chevron.right")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .opacity(node.isDirectory ? 1 : 0)
+                .frame(width: 10)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isFocused ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor))
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isFocused ? Color.accentColor.opacity(0.14) : Color.clear)
         )
         .contentShape(Rectangle())
         .onTapGesture(count: 2) {
-            if node.isDirectory {
-                onDrillDown()
-            } else {
-                onToggleBasket()
-            }
+            if node.isDirectory { onDrillDown() }
         }
         .onTapGesture(count: 1) {
             onSelect()
@@ -543,31 +454,12 @@ private struct ExplorerNodeRow: View {
             if node.isDirectory {
                 Button("Open Folder", action: onDrillDown)
             }
-            Button(inBasket ? "Remove from Basket" : "Add to Cleanup Basket", action: onToggleBasket)
-                .disabled(assessment.isLockedByDefault)
             Button("Show in Finder", action: onReveal)
             Divider()
+            Button(inBasket ? "Remove from Selection" : "Add to Selection", action: onToggleBasket)
+                .disabled(isLocked)
             Button("Move to Trash", role: .destructive, action: onTrash)
-                .disabled(assessment.isLockedByDefault)
+                .disabled(isLocked)
         }
-    }
-}
-
-private struct FilterChip: View {
-    let title: String
-    let isSelected: Bool
-    let color: Color
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(isSelected ? color.opacity(0.22) : Color.secondary.opacity(0.1), in: Capsule())
-                .foregroundStyle(isSelected ? color : .secondary)
-        }
-        .buttonStyle(.plain)
     }
 }

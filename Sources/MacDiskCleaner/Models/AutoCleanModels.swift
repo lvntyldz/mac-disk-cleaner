@@ -52,15 +52,15 @@ enum AutoCleanMinSizeOption: Int64, Codable, CaseIterable, Identifiable, Sendabl
     var title: String {
         switch self {
         case .anySize:
-            return "Any Size"
+            return "Any size"
         case .mb500:
-            return "At Least 500 MB"
+            return "Over 500 MB"
         case .gb1:
-            return "At Least 1 GB"
+            return "Over 1 GB"
         case .gb5:
-            return "At Least 5 GB"
+            return "Over 5 GB"
         case .gb10:
-            return "At Least 10 GB"
+            return "Over 10 GB"
         }
     }
 }

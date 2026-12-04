@@ -144,7 +144,7 @@ final class DiskNotificationService: NSObject, UNUserNotificationCenterDelegate 
         let joined = cleanedTitles.joined(separator: ", ")
 
         let content = UNMutableNotificationContent()
-        content.title = "Auto Clean: +\(freedStr) Freed"
+        content.title = "Scheduled Cleanup: \(freedStr) Freed"
         content.body = "Scheduled rules ran: \(joined)"
         content.sound = .default
 
