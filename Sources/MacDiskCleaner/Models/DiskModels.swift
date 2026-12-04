@@ -22,6 +22,16 @@ enum SafetyLevel: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// Higher means stricter. Used to pick the safer result.
+    var strictness: Int {
+        switch self {
+        case .safe: return 0
+        case .neutral: return 1
+        case .caution: return 2
+        case .protected: return 3
+        }
+    }
+
     var symbolName: String {
         switch self {
         case .safe:

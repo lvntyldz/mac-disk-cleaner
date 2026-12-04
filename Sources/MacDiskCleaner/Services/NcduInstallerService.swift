@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 enum NcduInstallMethod: Sendable {
@@ -10,6 +11,7 @@ enum NcduInstallerError: LocalizedError {
     case noInstallMethodAvailable
     case commandFailed(String)
     case binaryVerificationFailed
+    case checksumMismatch
 
     var errorDescription: String? {
         switch self {
@@ -17,6 +19,8 @@ enum NcduInstallerError: LocalizedError {
             return "No tool was found to install ncdu automatically. The built-in macOS scan engine will be used instead."
         case .commandFailed(let detail):
             return "Could not finish installing ncdu: \(detail)"
+        case .checksumMismatch:
+            return "The downloaded ncdu file did not match the expected checksum, so it was not installed. The built-in scanner will be used."
         case .binaryVerificationFailed:
             return "ncdu was installed, but the program file could not be checked."
         }
@@ -24,6 +28,9 @@ enum NcduInstallerError: LocalizedError {
 }
 
 enum NcduInstallerService {
+    /// SHA-256 of ncdu-1.22.tar.gz (same value as the MacPorts ncdu port).
+    private static let expectedSourceSHA256 = "0ad6c096dc04d5120581104760c01b8f4e97d4191d6c9ef79654fa3c691a176b"
+
     static var managedBinDirectory: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         return appSupport
@@ -94,6 +101,13 @@ enum NcduInstallerService {
             try fm.removeItem(at: archiveURL)
         }
         try fm.moveItem(at: downloadedURL, to: archiveURL)
+
+        // Only build the source if it is exactly the file we expect.
+        let archiveData = try Data(contentsOf: archiveURL)
+        let digest = SHA256.hash(data: archiveData).map { String(format: "%02x", $0) }.joined()
+        guard digest == expectedSourceSHA256 else {
+            throw NcduInstallerError.checksumMismatch
+        }
 
         onStatus("Unpacking and building the package...")
         try await runProcess(

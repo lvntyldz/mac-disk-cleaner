@@ -69,8 +69,7 @@ enum DiskCleanupService {
             return 0
         }
 
-        let assessment = SafetyAdvisor.assess(path: expanded)
-        if assessment.level == .protected {
+        guard SafetyAdvisor.canSchedule(path: expanded) else {
             throw DiskCleanupError.protectedPathLocked(expanded)
         }
 
@@ -88,6 +87,10 @@ enum DiskCleanupService {
 
         var removedCount = 0
         for childURL in children where childURL.lastPathComponent != ".DS_Store" {
+            // Skip anything inside that is locked (for example a .git folder or a link to a locked place).
+            if SafetyAdvisor.assess(path: childURL.path).level == .protected {
+                continue
+            }
             switch mode {
             case .trash:
                 var trashedURL: NSURL?

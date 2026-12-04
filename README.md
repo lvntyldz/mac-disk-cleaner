@@ -19,24 +19,26 @@ A small (~1.7 MB) macOS app to see what uses your disk space and clean it. It co
 ### 3. Schedules (Automatic Cleaning)
 - **Watch any folder:** Pick folders and the app cleans them automatically **Every Day**, **Every 3 Days**, **Weekly**, **Every 2 Weeks** or **Monthly**.
 - **Ready-made developer rules:** Add rules with one click: `Xcode DerivedData (Weekly)`, `JetBrains Caches (Monthly)`, `Claude VM (Monthly)`, `Homebrew Cache (Every 2 Weeks)` and `npm Cache (Monthly)`. You can also add any folder from the `Explore Disk` or `Clean Up` screens with one click.
-- **Minimum size rule:** Choose *"Any Size"*, *"At Least 500 MB"*, *"At Least 1 GB"*, *"At Least 5 GB"* or *"At Least 10 GB"*, so small caches are not deleted for no reason.
+- **Minimum size rule:** Choose *"Any size"*, *"Over 500 MB"*, *"Over 1 GB"*, *"Over 5 GB"* or *"Over 10 GB"*, so small caches are not deleted for no reason.
 - **Waits for open apps:** For example, if it is time to clean `DerivedData` but **Xcode** is open, the app does not break your build. It waits until Xcode is closed.
 - **Keeps the folder itself:** The app does not delete the watched folder. It only moves what is inside to the Trash, and tells you how much space you got back with a macOS notification.
+- **Always uses the Trash:** Scheduled cleanups never delete files permanently. Locked items inside a watched folder are skipped.
+- **Your personal folders are never scheduled:** Folders inside `Documents`, `Desktop`, `Pictures`, `Music` and `Movies` cannot be cleaned on a schedule.
 
 ### 4. Smart Safety Guide (`SafetyAdvisor`)
-The app does not only look at folder size. It also checks **what happens if you delete the folder**, and puts it into one of 3 safety levels. If a related app is open right now, it shows a live warning.
+The app does not only look at folder size. It also checks **what happens if you delete the folder**, and puts it into one of 3 safety levels. If a related app is open right now, it shows a live warning. Symbolic links are followed, so a link cannot be used to get around a lock.
 
 | Label | Meaning | Example Folders |
 | :--- | :--- | :--- |
 | **Safe** *(Green)* | Temporary caches and build files. You do not lose any data. They are created again when needed. | `Xcode/DerivedData`, `Xcode/iOS DeviceSupport`, `Caches/JetBrains`, `Claude/vm_bundles`, `node_modules`, `Homebrew`, `npm`, `Yarn`, `pnpm`, `Gradle`, `CocoaPods` |
-| **Check First** *(Orange)* | Check what is inside first, or clean it with the suggested command. | `Xcode/Archives`, `CoreSimulator/Devices`, `com.docker.docker` (with a `docker system prune -a` suggestion), `~/Downloads`, folders inside `Application Support` |
-| **Locked** *(Red)* | App databases, login sessions and system folders. They are **locked by default** so you cannot delete them by mistake. | `~/Library/Containers`, `.git`, `~/.ssh`, `~/.gnupg`, `~/Documents`, `~/Desktop`, `/System`, `/Applications` |
+| **Check First** *(Orange)* | Check what is inside first, or clean it with the suggested command. | `Xcode/Archives`, `CoreSimulator/Devices`, `com.docker.docker` (with a `docker system prune -a` suggestion), `~/Downloads`, folders inside `Application Support`, files inside `~/Documents`, `~/Desktop`, `~/Pictures`, `~/Music`, `~/Movies` |
+| **Locked** *(Red)* | Keys, passwords, app data and system folders. They are **locked** so you cannot delete them by mistake. For most of them, **everything inside is locked too**. | `~/.ssh`, `~/.gnupg`, `~/Library/Keychains`, `~/Library/Preferences`, iCloud Drive, Mail, Messages, the Photos library, app data in `~/Library/Containers`, anything inside a `.git` folder, `/System`, `/usr`, `/Library`. The folders `~/Documents`, `~/Desktop` and `/Applications` themselves are also locked. |
 
 ### 5. Clean Up (Developer Caches)
 You do not need to wait for a full disk scan. The app scans 13 common developer cache folders (`Xcode`, `Simulator`, `JetBrains`, `Claude VM`, `npm`, `Yarn`, `pnpm`, `Homebrew`, `Gradle`, `CocoaPods`, `Docker`) at the same time with `ncdu`. With one click you can select only the **Safe** ones and clean them.
 
 ### 6. Explore Disk (List and Map)
-- **`ncdu` JSON engine + automatic install:** If `ncdu` is not installed, you do not need to open the Terminal. The app installs it in the background when it starts: with `brew install ncdu` if you have Homebrew, or by building it from the official source into `~/Library/Application Support/MacDiskCleaner/bin/ncdu`. While it installs, or if you are offline, a built-in **macOS backup scan engine** is used, so scanning always works.
+- **`ncdu` JSON engine + automatic install:** If `ncdu` is not installed, you do not need to open the Terminal. The app installs it in the background when it starts: with `brew install ncdu` if you have Homebrew, or by building it from the official source into `~/Library/Application Support/MacDiskCleaner/bin/ncdu`. The downloaded source is checked with a SHA-256 checksum before it is built. While it installs, or if you are offline, a built-in **macOS backup scan engine** is used, so scanning always works.
 - **2 views:** a sorted *List*, and a *Map* that shows each folder as a box sized by how much space it uses.
 - **Fast folder browsing:** Double-click to go into folders without scanning again. Use the path bar (breadcrumb) to go back. You can also search and filter by safety level.
 - **Selection:** Tick items in different folders, see the total space you will get back, and clean them all at once.
@@ -94,3 +96,9 @@ Sources/MacDiskCleaner/
     ├── TreemapView.swift            # Map view (treemap)
     └── MenuBarPanelView.swift       # Menu bar summary and control panel
 ```
+
+---
+
+## License
+
+[MIT](LICENSE)

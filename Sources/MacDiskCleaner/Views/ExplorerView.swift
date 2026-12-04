@@ -241,7 +241,7 @@ struct ExplorerView: View {
                                     )
                                     viewModel.selectedSection = .autoClean
                                 }
-                                .disabled(isLocked)
+                                .disabled(!SafetyAdvisor.canSchedule(path: node.path))
                             }
                         } label: {
                             Text("More")

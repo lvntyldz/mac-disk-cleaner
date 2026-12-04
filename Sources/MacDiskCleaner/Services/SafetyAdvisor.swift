@@ -4,8 +4,27 @@ import Foundation
 enum SafetyAdvisor {
     private static let homePath = FileManager.default.homeDirectoryForCurrentUser.path
 
+    /// Checks a path and, if it is a symbolic link (or inside one), also the real target.
+    /// The stricter result wins, so a link cannot be used to get around a lock.
     static func assess(path: String) -> SafetyAssessment {
         let normalized = normalize(path)
+        let direct = assessNormalized(normalized)
+        let resolved = normalize(URL(fileURLWithPath: normalized).resolvingSymlinksInPath().path)
+        guard resolved != normalized else { return direct }
+        let target = assessNormalized(resolved)
+        return target.level.strictness > direct.level.strictness ? target : direct
+    }
+
+    /// True when a folder may be cleaned on a schedule.
+    /// Locked items and anything inside your personal folders are never allowed.
+    static func canSchedule(path: String) -> Bool {
+        let normalized = normalize(path)
+        let resolved = normalize(URL(fileURLWithPath: normalized).resolvingSymlinksInPath().path)
+        if assess(path: normalized).level == .protected { return false }
+        return !isInsidePersonalFolder(normalized) && !isInsidePersonalFolder(resolved)
+    }
+
+    private static func assessNormalized(_ normalized: String) -> SafetyAssessment {
         let relativeToHome = normalized.hasPrefix(homePath + "/")
             ? String(normalized.dropFirst(homePath.count + 1))
             : nil
@@ -18,6 +37,10 @@ enum SafetyAdvisor {
                 relatedAppNames: [],
                 suggestedTerminalCommand: nil
             )
+        }
+
+        if let locked = lockedTreeAssessment(normalized) {
+            return locked
         }
 
         if let rel = relativeToHome {
@@ -47,13 +70,23 @@ enum SafetyAdvisor {
             )
         }
 
-        if lastComponent == ".git" {
+        if lastComponent == ".git" || normalized.contains("/.git/") {
             return SafetyAssessment(
                 level: .protected,
                 category: "Git Repository Data",
                 explanation: "This holds the full version history and local commits of the project. If you delete it, you lose your git history.",
                 relatedAppNames: [],
                 suggestedTerminalCommand: "git gc --prune=now"
+            )
+        }
+
+        if isInsidePersonalFolder(normalized) {
+            return SafetyAssessment(
+                level: .caution,
+                category: "Your Files",
+                explanation: "This is inside one of your personal folders (Documents, Desktop, Pictures, Music or Movies). Check what is inside before you delete it.",
+                relatedAppNames: [],
+                suggestedTerminalCommand: nil
             )
         }
 
@@ -271,6 +304,53 @@ enum SafetyAdvisor {
         }
 
         return nil
+    }
+
+    /// Folders where everything inside is locked, not only the folder itself.
+    private static var lockedTrees: [(path: String, category: String, explanation: String)] {
+        [
+            ("\(homePath)/.ssh", "SSH Keys", "Your SSH keys and settings. Deleting them can lock you out of servers and Git hosts."),
+            ("\(homePath)/.gnupg", "GPG Keys", "Your GPG keys. Deleting them can make encrypted files and signed commits unusable."),
+            ("\(homePath)/Library/Keychains", "Keychain", "Your saved passwords and certificates."),
+            ("\(homePath)/Library/Preferences", "App Settings", "Settings for your apps and for macOS."),
+            ("\(homePath)/Library/Mobile Documents", "iCloud Drive", "Files in iCloud Drive. Deleting them here also deletes them in iCloud."),
+            ("\(homePath)/Library/Group Containers", "Shared App Data", "Data that apps share with each other, such as notes and messages."),
+            ("\(homePath)/Library/Mail", "Mail", "Your email messages and attachments."),
+            ("\(homePath)/Library/Messages", "Messages", "Your Messages history and attachments."),
+            ("/System", "macOS System", "Part of macOS. Do not change it."),
+            ("/bin", "macOS System", "Part of macOS. Do not change it."),
+            ("/sbin", "macOS System", "Part of macOS. Do not change it."),
+            ("/usr", "macOS System", "Part of macOS or of tools like Homebrew. Use the tool itself to remove things."),
+            ("/private", "macOS System", "Part of macOS. Do not change it."),
+            ("/Library", "System Library", "Shared files for all users and for macOS. Use the related app to remove things.")
+        ]
+    }
+
+    private static func lockedTreeAssessment(_ path: String) -> SafetyAssessment? {
+        for tree in lockedTrees where path == tree.path || path.hasPrefix(tree.path + "/") {
+            return SafetyAssessment(
+                level: .protected,
+                category: tree.category,
+                explanation: tree.explanation,
+                relatedAppNames: [],
+                suggestedTerminalCommand: nil
+            )
+        }
+        if path.hasSuffix(".photoslibrary") || path.contains(".photoslibrary/") {
+            return SafetyAssessment(
+                level: .protected,
+                category: "Photos Library",
+                explanation: "Your photo library. Delete photos in the Photos app instead.",
+                relatedAppNames: ["Photos"],
+                suggestedTerminalCommand: nil
+            )
+        }
+        return nil
+    }
+
+    private static func isInsidePersonalFolder(_ path: String) -> Bool {
+        let personal = ["Desktop", "Documents", "Pictures", "Music", "Movies"].map { "\(homePath)/\($0)" }
+        return personal.contains { path == $0 || path.hasPrefix($0 + "/") }
     }
 
     private static func normalize(_ path: String) -> String {

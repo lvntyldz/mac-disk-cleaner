@@ -605,10 +605,10 @@ final class AppViewModel: ObservableObject {
     ) {
         let expanded = (path as NSString).expandingTildeInPath
         let assessment = SafetyAdvisor.assess(path: expanded)
-        if assessment.isLockedByDefault {
+        if !SafetyAdvisor.canSchedule(path: expanded) {
             showAlert(
-                title: "This Folder Is Locked",
-                message: "The folder '\((expanded as NSString).lastPathComponent)' (\(assessment.category)) is locked to protect your data, so it cannot be cleaned on a schedule."
+                title: "This Folder Cannot Be Scheduled",
+                message: "The folder '\((expanded as NSString).lastPathComponent)' (\(assessment.category)) cannot be cleaned on a schedule. Locked items and your personal folders (Documents, Desktop, Pictures, Music, Movies) are never cleaned automatically."
             )
             return
         }
