@@ -12,6 +12,8 @@ struct MainWindowView: View {
                 switch viewModel.selectedSection {
                 case .quickClean:
                     QuickCleanView(viewModel: viewModel)
+                case .buildArtifacts:
+                    BuildArtifactsView(viewModel: viewModel)
                 case .autoClean:
                     AutoCleanView(viewModel: viewModel)
                 case .explorer:

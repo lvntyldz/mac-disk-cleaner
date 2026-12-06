@@ -13,6 +13,7 @@ A small (~1.7 MB) macOS app that shows what uses your disk space and helps you c
 ## Features
 
 - **Clean Up:** Finds common developer caches (Xcode, Simulator, JetBrains, npm, Yarn, pnpm, Homebrew, Gradle, CocoaPods, Docker, Claude VM) and cleans the safe ones with one click.
+- **Build Cleaner:** Pick a projects folder and find compiled build outputs from any ecosystem (Maven `target/`, Gradle `build/`, .NET `bin/` + `obj/`, Rust `target/`, SPM `.build/`, Node `dist/` + `.next/`, Python `__pycache__`, Elixir `_build/`, CMake, Unity…). Every find is verified against project files (`pom.xml`, `Cargo.toml`, `*.csproj`…) and content signatures (`maven-status/`, `CACHEDIR.TAG`…), so a folder that merely shares a name with a build output is never offered for deletion.
 - **Explore Disk:** Scan any folder and see it as a sorted list or a map. Search, filter, select items from different folders and clean them together.
 - **Schedules:** Clean folders automatically (daily to monthly), only when they are bigger than a size you choose. If a related app (for example Xcode) is open, the app waits.
 - **Menu bar:** Shows your free space all the time and has a quick cleanup button. The app can start at login.

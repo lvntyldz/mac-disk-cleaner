@@ -4,6 +4,7 @@ import SwiftUI
 
 enum SidebarSection: String, CaseIterable, Identifiable {
     case quickClean
+    case buildArtifacts
     case explorer
     case autoClean
     case history
@@ -14,6 +15,8 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         switch self {
         case .quickClean:
             return "Clean Up"
+        case .buildArtifacts:
+            return "Build Cleaner"
         case .explorer:
             return "Explore Disk"
         case .autoClean:
@@ -27,6 +30,8 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         switch self {
         case .quickClean:
             return "sparkles"
+        case .buildArtifacts:
+            return "hammer.circle"
         case .explorer:
             return "magnifyingglass"
         case .autoClean:
@@ -68,6 +73,16 @@ final class AppViewModel: ObservableObject {
     @Published var isScanningDeveloperTargets = false
     @Published var selectedDeveloperTargetIDs: Set<String> = []
 
+    @Published var buildScanRootPath: String?
+    @Published var buildArtifacts: [BuildArtifact] = []
+    @Published var isScanningBuildArtifacts = false
+    @Published var buildScanProgressText: String = ""
+    @Published var buildScanMeasuredCount = 0
+    @Published var selectedBuildArtifactIDs: Set<String> = []
+    @Published var buildArtifactFilter: BuildArtifactFilter = .all
+    /// nil = show every ecosystem.
+    @Published var buildEcosystemFilter: BuildEcosystem?
+
     @Published var scannedRootNode: DiskNode?
     @Published var currentDirectoryPath: String = NSHomeDirectory()
     @Published var isScanningExplorer = false
@@ -92,6 +107,8 @@ final class AppViewModel: ObservableObject {
 
     private let explorerScanner = NcduScanner()
     private var explorerScanTask: Task<Void, Never>?
+    private let buildArtifactScanner = BuildArtifactScanner()
+    private var buildScanTask: Task<Void, Never>?
     private var autoCleanSchedulerTimer: Timer?
 
     init() {
@@ -106,6 +123,7 @@ final class AppViewModel: ObservableObject {
         UpdateService.shared.start { [weak self] in
             guard let self else { return false }
             return self.isScanningExplorer || self.isScanningDeveloperTargets
+                || self.isScanningBuildArtifacts
                 || self.isInstallingNcdu || self.isRefreshingAutoCleanSizes
         }
         Task {
@@ -360,6 +378,274 @@ final class AppViewModel: ObservableObject {
         }
 
         await refreshDeveloperTargets()
+
+        if !errors.isEmpty {
+            showAlert(title: "Some Folders Could Not Be Cleaned", message: errors.joined(separator: "\n"))
+        }
+    }
+
+    // MARK: - Build artifact scanning (Build Cleaner section)
+
+    var selectedBuildArtifactBytes: Int64 {
+        buildArtifacts
+            .filter { selectedBuildArtifactIDs.contains($0.id) }
+            .reduce(0) { $0 + $1.diskSize }
+    }
+
+    var totalFoundBuildArtifactBytes: Int64 {
+        buildArtifacts.reduce(0) { $0 + $1.diskSize }
+    }
+
+    /// Bytes of the artifacts whose sizes are already known during a scan.
+    var buildScanMeasuredBytes: Int64 {
+        buildArtifacts.filter { !$0.isScanning }.reduce(0) { $0 + $1.diskSize }
+    }
+
+    var verifiedBuildArtifactCount: Int {
+        buildArtifacts.filter { $0.verification == .verified }.count
+    }
+
+    var likelyBuildArtifactCount: Int {
+        buildArtifacts.filter { $0.verification == .likely }.count
+    }
+
+    /// The artifacts matching both active filters — everything the list currently shows.
+    var filteredBuildArtifacts: [BuildArtifact] {
+        buildArtifacts.filter { artifact in
+            let matchesVerification: Bool
+            switch buildArtifactFilter {
+            case .all: matchesVerification = true
+            case .verified: matchesVerification = artifact.verification == .verified
+            case .likely: matchesVerification = artifact.verification == .likely
+            }
+            let matchesEcosystem = buildEcosystemFilter == nil || artifact.ecosystem == buildEcosystemFilter
+            return matchesVerification && matchesEcosystem
+        }
+    }
+
+    /// Ecosystems present in the results with their counts, biggest group first —
+    /// feeds the Language filter menu.
+    var buildEcosystemCounts: [(BuildEcosystem, Int)] {
+        Dictionary(grouping: buildArtifacts, by: \.ecosystem)
+            .map { ($0.key, $0.value.count) }
+            .sorted { lhs, rhs in
+                lhs.1 != rhs.1 ? lhs.1 > rhs.1 : lhs.0.displayName < rhs.0.displayName
+            }
+    }
+
+    var filteredVerifiedCount: Int {
+        filteredBuildArtifacts.filter { $0.verification == .verified }.count
+    }
+
+    var filteredLikelyCount: Int {
+        filteredBuildArtifacts.filter { $0.verification == .likely }.count
+    }
+
+    var filteredSelectedCount: Int {
+        filteredBuildArtifacts.filter { selectedBuildArtifactIDs.contains($0.id) }.count
+    }
+
+    func chooseAndScanBuildArtifacts() {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.title = "Choose a Projects Folder"
+        panel.message = "Build output folders (target, build, bin, dist…) are searched inside this folder."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = false
+        panel.prompt = "Scan"
+        if panel.runModal() == .OK, let url = panel.url {
+            selectedSection = .buildArtifacts
+            startBuildArtifactScan(path: url.path)
+        }
+    }
+
+    func startBuildArtifactScan(path: String) {
+        let expanded = (path as NSString).expandingTildeInPath
+        buildScanTask?.cancel()
+        buildArtifactScanner.cancelActiveScan()
+
+        buildScanRootPath = expanded
+        buildArtifacts = []
+        selectedBuildArtifactIDs = []
+        buildScanMeasuredCount = 0
+        // Results change, so an ecosystem picked for the previous scan may no longer exist.
+        buildEcosystemFilter = nil
+        isScanningBuildArtifacts = true
+        buildScanProgressText = "Starting…"
+
+        buildScanTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let discovered = try await buildArtifactScanner.scanForBuildArtifacts(at: expanded) { [weak self] latestFolder in
+                    Task { @MainActor [weak self] in
+                        self?.buildScanProgressText = "Scanning \(latestFolder)…"
+                    }
+                }
+                guard !Task.isCancelled else { return }
+
+                buildArtifacts = discovered
+                    .map { found in
+                        BuildArtifact(
+                            id: found.path,
+                            projectName: found.projectName,
+                            projectPath: found.projectPath,
+                            ecosystem: found.ecosystem,
+                            folderName: found.folderName,
+                            path: found.path,
+                            verification: found.verification,
+                            matchedSignals: found.matchedSignals,
+                            diskSize: 0,
+                            itemCount: 0,
+                            isScanning: true
+                        )
+                    }
+                    .sorted {
+                        $0.projectPath == $1.projectPath
+                            ? $0.folderName.localizedCaseInsensitiveCompare($1.folderName) == .orderedAscending
+                            : $0.projectPath.localizedCaseInsensitiveCompare($1.projectPath) == .orderedAscending
+                    }
+                buildScanProgressText = ""
+
+                await measureBuildArtifactSizes()
+                guard !Task.isCancelled else { return }
+                finishBuildArtifactScan()
+            } catch is CancellationError {
+                resetBuildArtifactScanState()
+            } catch BuildArtifactScannerError.cancelled {
+                resetBuildArtifactScanState()
+            } catch {
+                resetBuildArtifactScanState()
+                showAlert(title: "Scan Error", message: error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelBuildArtifactScan() {
+        buildScanTask?.cancel()
+        buildArtifactScanner.cancelActiveScan()
+        resetBuildArtifactScanState()
+    }
+
+    private func resetBuildArtifactScanState() {
+        isScanningBuildArtifacts = false
+        buildScanProgressText = ""
+        buildScanMeasuredCount = 0
+        for index in buildArtifacts.indices where buildArtifacts[index].isScanning {
+            buildArtifacts[index].isScanning = false
+        }
+    }
+
+    /// Measures every found folder with ncdu, a few at a time, so the list shows
+    /// real sizes instead of estimates.
+    private func measureBuildArtifactSizes() async {
+        let ids = buildArtifacts.map(\.id)
+        let chunkSize = 6
+        for chunkStart in stride(from: 0, to: ids.count, by: chunkSize) {
+            if Task.isCancelled { return }
+            let chunk = Array(ids[chunkStart..<min(chunkStart + chunkSize, ids.count)])
+            let chunkResults: [(String, DiskNode?)] = await withTaskGroup(of: (String, DiskNode?).self) { group in
+                for id in chunk {
+                    group.addTask {
+                        let scanner = NcduScanner()
+                        let node = try? await scanner.scanDirectory(at: id)
+                        return (id, node)
+                    }
+                }
+                var results: [(String, DiskNode?)] = []
+                results.reserveCapacity(chunk.count)
+                for await result in group {
+                    results.append(result)
+                }
+                return results
+            }
+
+            // Apply the whole chunk in one assignment, so SwiftUI repaints once per
+            // chunk instead of once per folder — with hundreds of rows, per-item
+            // publishes make the whole list stutter.
+            var updated = buildArtifacts
+            for (id, node) in chunkResults {
+                guard let index = updated.firstIndex(where: { $0.id == id }) else { continue }
+                updated[index].isScanning = false
+                updated[index].diskSize = node?.effectiveSize ?? 0
+                updated[index].itemCount = node?.itemCount ?? 0
+            }
+            buildArtifacts = updated
+            buildScanMeasuredCount += chunkResults.count
+        }
+    }
+
+    private func finishBuildArtifactScan() {
+        // Empty folders stay listed: they are verified build folders that happen to be
+        // already clean, and removing them is harmless. Only folders that vanished
+        // between discovery and measuring are dropped.
+        buildArtifacts.removeAll { !$0.isScanning && !FileManager.default.fileExists(atPath: $0.path) }
+        buildArtifacts.sort { $0.diskSize > $1.diskSize }
+        selectedBuildArtifactIDs = Set(
+            buildArtifacts
+                .filter { $0.verification == .verified }
+                .map(\.id)
+        )
+        isScanningBuildArtifacts = false
+        buildScanProgressText = ""
+        buildScanMeasuredCount = 0
+    }
+
+    func toggleBuildArtifactSelection(_ artifact: BuildArtifact) {
+        if selectedBuildArtifactIDs.contains(artifact.id) {
+            selectedBuildArtifactIDs.remove(artifact.id)
+        } else {
+            selectedBuildArtifactIDs.insert(artifact.id)
+        }
+    }
+
+    /// The Select menu always works on the currently shown (filtered) rows only,
+    /// so selections made in other filter scopes are never touched.
+    func selectAllShownBuildArtifacts() {
+        selectedBuildArtifactIDs.formUnion(filteredBuildArtifacts.map(\.id))
+    }
+
+    func selectVerifiedShownBuildArtifacts() {
+        selectedBuildArtifactIDs.formUnion(filteredBuildArtifacts.filter { $0.verification == .verified }.map(\.id))
+    }
+
+    func selectLikelyShownBuildArtifacts() {
+        selectedBuildArtifactIDs.formUnion(filteredBuildArtifacts.filter { $0.verification == .likely }.map(\.id))
+    }
+
+    func deselectShownBuildArtifacts() {
+        selectedBuildArtifactIDs.subtract(filteredBuildArtifacts.map(\.id))
+    }
+
+    func cleanSelectedBuildArtifacts(mode: DeletionMode) async {
+        let targets = buildArtifacts.filter { selectedBuildArtifactIDs.contains($0.id) }
+        guard !targets.isEmpty else { return }
+
+        var errors: [String] = []
+        for artifact in targets {
+            do {
+                try DiskCleanupService.deleteItem(at: artifact.path, mode: mode)
+                let record = CleanupRecord(
+                    timestamp: Date(),
+                    name: "\(artifact.folderName) — \(artifact.projectName)",
+                    originalPath: artifact.path,
+                    freedBytes: artifact.diskSize,
+                    mode: mode
+                )
+                cleanupHistory.insert(record, at: 0)
+                totalSessionFreedBytes += artifact.diskSize
+                selectedBuildArtifactIDs.remove(artifact.id)
+                buildArtifacts.removeAll { $0.id == artifact.id }
+            } catch {
+                errors.append("\(artifact.path): \(error.localizedDescription)")
+            }
+        }
+
+        refreshVolumeStatus()
+        Task {
+            await refreshDeveloperTargets()
+        }
 
         if !errors.isEmpty {
             showAlert(title: "Some Folders Could Not Be Cleaned", message: errors.joined(separator: "\n"))
