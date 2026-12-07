@@ -35,7 +35,10 @@ struct DiscoveredBuildArtifact: Sendable {
 ///   2. content signatures inside the candidate (`maven-status/`, `CACHEDIR.TAG` …)
 ///   3. a compiled-file density sample of its contents
 /// plus a `.gitignore` cross-check, and a penalty when the candidate actually holds
-/// source files. Only candidates with enough evidence survive.
+/// source files. Density and `.gitignore` never qualify a candidate on their own:
+/// without identity evidence (marker, signature, or a distinctive name) the folder
+/// is skipped, so a bundled JRE's `bin/` is not mistaken for a .NET output.
+/// Only candidates with enough evidence survive.
 final class BuildArtifactScanner: @unchecked Sendable {
     private let lock = NSLock()
     private var isCancelled = false
@@ -528,6 +531,13 @@ final class BuildArtifactScanner: @unchecked Sendable {
                 score += gitignoreScore
                 signals.append("listed in .gitignore")
             }
+
+            // Density and .gitignore only boost a candidate that already carries
+            // identity evidence (a marker, a signature, or a distinctive name).
+            // Without one, any generic folder full of binaries — a bundled JRE's
+            // bin/, an IDE's tool directories — would pass on density alone.
+            let hasIdentityEvidence = markerHit != nil || signatureHit != nil || rule.nameScore > 0
+            guard hasIdentityEvidence else { continue }
 
             if best == nil || score > best!.score {
                 best = (rule, score, signals)
