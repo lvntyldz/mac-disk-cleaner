@@ -4,9 +4,12 @@ import Foundation
 enum DiskCleanupError: LocalizedError {
     case protectedPathLocked(String)
     case itemNotFound(String)
+    case appDataProtected(String)
 
     var errorDescription: String? {
         switch self {
+        case .appDataProtected:
+            return "macOS protects this app's data, so it cannot be deleted from here. Use the app's own cleanup option instead."
         case .protectedPathLocked(let path):
             return "This folder is protected and cannot be deleted: \(path)"
         case .itemNotFound(let path):
@@ -59,13 +62,66 @@ enum DiskCleanupService {
         }
 
         let url = URL(fileURLWithPath: expanded)
-        switch mode {
-        case .trash:
-            var trashedURL: NSURL?
-            try FileManager.default.trashItem(at: url, resultingItemURL: &trashedURL)
-        case .permanent:
-            try FileManager.default.removeItem(at: url)
+        do {
+            switch mode {
+            case .trash:
+                var trashedURL: NSURL?
+                try FileManager.default.trashItem(at: url, resultingItemURL: &trashedURL)
+            case .permanent:
+                try FileManager.default.removeItem(at: url)
+            }
+        } catch {
+            if isPermissionError(error) && isInsideAppContainer(expanded) {
+                throw DiskCleanupError.appDataProtected(expanded)
+            }
+            throw error
         }
+    }
+
+    private static func isPermissionError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain,
+           nsError.code == NSFileWriteNoPermissionError || nsError.code == NSFileReadNoPermissionError {
+            return true
+        }
+        if nsError.domain == NSPOSIXErrorDomain,
+           nsError.code == Int(EPERM) || nsError.code == Int(EACCES) {
+            return true
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
+            return isPermissionError(underlying)
+        }
+        return false
+    }
+
+    /// Other apps' sandbox data, which macOS guards against changes by other apps.
+    private static func isInsideAppContainer(_ path: String) -> Bool {
+        let home = NSHomeDirectory()
+        return path.hasPrefix("\(home)/Library/Containers/")
+            || path.hasPrefix("\(home)/Library/Group Containers/")
+    }
+
+    static func copyToClipboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Opens Terminal and runs the command there, so the user sees its output
+    /// and answers any question it asks.
+    static func runInTerminal(command: String) {
+        let scriptURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacDiskCleaner-\(UUID().uuidString).command")
+        let script = "#!/bin/zsh -l\n\(command)\n"
+        do {
+            try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scriptURL.path)
+        } catch {
+            return
+        }
+        guard let terminalURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
+            return
+        }
+        NSWorkspace.shared.open([scriptURL], withApplicationAt: terminalURL, configuration: NSWorkspace.OpenConfiguration())
     }
 
     static func cleanWatchedTarget(at path: String, mode: DeletionMode) throws -> Int {

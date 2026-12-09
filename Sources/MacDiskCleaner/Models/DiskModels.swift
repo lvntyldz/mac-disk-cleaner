@@ -107,6 +107,11 @@ struct DeveloperTargetResult: Identifiable, Hashable, Sendable {
     var diskSize: Int64
     var itemCount: Int
     var isScanning: Bool
+    /// Set when the folder must not be deleted by this app. The user cleans it
+    /// with this command instead (for example Docker's own prune command).
+    var cleanCommand: String? = nil
+
+    var isCommandOnly: Bool { cleanCommand != nil }
 }
 
 enum DeletionMode: String, Codable, Sendable {

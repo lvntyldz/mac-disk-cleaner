@@ -119,16 +119,15 @@ struct QuickCleanView: View {
 
             Spacer()
 
-            Menu {
-                Button("Delete Permanently…", role: .destructive) {
-                    isConfirmingPermanentDelete = true
-                }
+            Button(role: .destructive) {
+                isConfirmingPermanentDelete = true
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Label("Delete", systemImage: "xmark.bin")
+                    .padding(.horizontal, 6)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+            .controlSize(.large)
             .disabled(selectedBytes == 0 || viewModel.isScanningDeveloperTargets)
 
             Button {
@@ -161,10 +160,18 @@ private struct DeveloperTargetRow: View {
         let isLocked = target.assessment.isLockedByDefault
 
         HStack(spacing: 12) {
-            Toggle("", isOn: Binding(get: { isSelected }, set: { _ in onToggle() }))
-                .toggleStyle(.checkbox)
-                .labelsHidden()
-                .disabled(target.isScanning || isLocked)
+            if target.isCommandOnly {
+                // Cleaned with its own command, so it cannot be ticked.
+                Image(systemName: "terminal")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16)
+                    .help("Clean this with its own command")
+            } else {
+                Toggle("", isOn: Binding(get: { isSelected }, set: { _ in onToggle() }))
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
+                    .disabled(target.isScanning || isLocked)
+            }
 
             Image(systemName: target.iconName)
                 .frame(width: 22)
@@ -191,6 +198,21 @@ private struct DeveloperTargetRow: View {
                 }
                 .font(.caption)
                 .lineLimit(2)
+
+                if let command = target.cleanCommand {
+                    HStack(spacing: 8) {
+                        Text(command)
+                            .font(.system(size: 11, design: .monospaced))
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                        Button("Copy") { DiskCleanupService.copyToClipboard(command) }
+                        Button("Run in Terminal") { DiskCleanupService.runInTerminal(command: command) }
+                    }
+                    .controlSize(.small)
+                    .padding(.top, 2)
+                }
             }
 
             Spacer(minLength: 12)
@@ -207,7 +229,7 @@ private struct DeveloperTargetRow: View {
                 Button("Show in Finder", action: onReveal)
                 Divider()
                 Button(isScheduled ? "Edit Schedule" : "Clean Every Week", action: onSchedule)
-                    .disabled(isLocked)
+                    .disabled(isLocked || target.isCommandOnly)
             } label: {
                 Image(systemName: "ellipsis.circle")
             }
@@ -219,7 +241,7 @@ private struct DeveloperTargetRow: View {
         .padding(.vertical, 10)
         .contentShape(Rectangle())
         .onTapGesture {
-            if !target.isScanning && !isLocked { onToggle() }
+            if !target.isScanning && !isLocked && !target.isCommandOnly { onToggle() }
         }
     }
 }

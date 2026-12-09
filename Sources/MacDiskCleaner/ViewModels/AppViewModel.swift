@@ -182,7 +182,7 @@ final class AppViewModel: ObservableObject {
 
     var safeReclaimableDeveloperBytes: Int64 {
         developerTargets
-            .filter { $0.exists && $0.assessment.level == .safe }
+            .filter { $0.exists && $0.assessment.level == .safe && !$0.isCommandOnly }
             .reduce(0) { $0 + $1.diskSize }
     }
 
@@ -263,6 +263,12 @@ final class AppViewModel: ObservableObject {
             ("Docker Virtual Disk", "Docker Desktop container and image space", "\(home)/Library/Containers/com.docker.docker", "server.rack")
         ]
 
+        // macOS protects these folders, and deleting them would reset the app.
+        // They are cleaned with the app's own command instead.
+        let cleanCommands: [String: String] = [
+            "\(home)/Library/Containers/com.docker.docker": "docker system prune -a"
+        ]
+
         developerTargets = definitions.map { title, subtitle, path, icon in
             let exists = FileManager.default.fileExists(atPath: path)
             return DeveloperTargetResult(
@@ -275,7 +281,8 @@ final class AppViewModel: ObservableObject {
                 exists: exists,
                 diskSize: 0,
                 itemCount: 0,
-                isScanning: false
+                isScanning: false,
+                cleanCommand: cleanCommands[path]
             )
         }
     }
@@ -327,7 +334,7 @@ final class AppViewModel: ObservableObject {
 
         selectedDeveloperTargetIDs = Set(
             developerTargets
-                .filter { $0.exists && $0.diskSize > 0 && $0.assessment.level == .safe }
+                .filter { $0.exists && $0.diskSize > 0 && $0.assessment.level == .safe && !$0.isCommandOnly }
                 .map(\.id)
         )
 
@@ -338,13 +345,13 @@ final class AppViewModel: ObservableObject {
     func selectAllSafeDeveloperTargets() {
         selectedDeveloperTargetIDs = Set(
             developerTargets
-                .filter { $0.exists && $0.diskSize > 0 && $0.assessment.level == .safe }
+                .filter { $0.exists && $0.diskSize > 0 && $0.assessment.level == .safe && !$0.isCommandOnly }
                 .map(\.id)
         )
     }
 
     func toggleDeveloperTargetSelection(_ target: DeveloperTargetResult) {
-        guard target.exists, target.assessment.level != .protected else { return }
+        guard target.exists, target.assessment.level != .protected, !target.isCommandOnly else { return }
         if selectedDeveloperTargetIDs.contains(target.id) {
             selectedDeveloperTargetIDs.remove(target.id)
         } else {
@@ -354,7 +361,7 @@ final class AppViewModel: ObservableObject {
 
     func cleanSelectedDeveloperTargets(mode: DeletionMode) async {
         let targetsToClean = developerTargets.filter {
-            selectedDeveloperTargetIDs.contains($0.id) && $0.exists && $0.assessment.level != .protected
+            selectedDeveloperTargetIDs.contains($0.id) && $0.exists && $0.assessment.level != .protected && !$0.isCommandOnly
         }
         guard !targetsToClean.isEmpty else { return }
 
