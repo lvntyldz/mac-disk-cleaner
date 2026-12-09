@@ -2,6 +2,7 @@ import SwiftUI
 
 struct BuildArtifactsView: View {
     @ObservedObject var viewModel: AppViewModel
+    @State private var isConfirmingPermanentDelete = false
 
     private struct ProjectGroup: Identifiable {
         let path: String
@@ -128,6 +129,18 @@ struct BuildArtifactsView: View {
                 }
             }
         }
+        .confirmationDialog(
+            "Delete \(viewModel.selectedBuildArtifactIDs.count) \(viewModel.selectedBuildArtifactIDs.count == 1 ? "folder" : "folders") for good?",
+            isPresented: $isConfirmingPermanentDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Delete \(ByteFormatting.string(viewModel.selectedBuildArtifactBytes))", role: .destructive) {
+                Task { await viewModel.cleanSelectedBuildArtifacts(mode: .permanent) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("These folders will not go to the Trash. You cannot get them back.")
+        }
     }
 
     private var summaryCard: some View {
@@ -171,15 +184,29 @@ struct BuildArtifactsView: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 8) {
-                Button {
-                    Task { await viewModel.cleanSelectedBuildArtifacts(mode: .trash) }
-                } label: {
-                    Label("Move to Trash", systemImage: "trash")
-                        .padding(.horizontal, 6)
+                HStack(spacing: 12) {
+                    Menu {
+                        Button("Delete Permanently…", role: .destructive) {
+                            isConfirmingPermanentDelete = true
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .disabled(selectedBytes == 0 || viewModel.isScanningBuildArtifacts)
+
+                    Button {
+                        Task { await viewModel.cleanSelectedBuildArtifacts(mode: .trash) }
+                    } label: {
+                        Label("Move to Trash", systemImage: "trash")
+                            .padding(.horizontal, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(selectedBytes == 0 || viewModel.isScanningBuildArtifacts)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(selectedBytes == 0 || viewModel.isScanningBuildArtifacts)
 
                 if !viewModel.buildArtifacts.isEmpty {
                     Text("\(viewModel.buildArtifacts.count) found · \(viewModel.verifiedBuildArtifactCount) verified · \(ByteFormatting.string(viewModel.totalFoundBuildArtifactBytes)) total")

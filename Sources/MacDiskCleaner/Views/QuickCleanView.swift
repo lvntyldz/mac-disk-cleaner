@@ -2,6 +2,7 @@ import SwiftUI
 
 struct QuickCleanView: View {
     @ObservedObject var viewModel: AppViewModel
+    @State private var isConfirmingPermanentDelete = false
 
     private var foundTargets: [DeveloperTargetResult] {
         viewModel.developerTargets.filter { ($0.exists && $0.diskSize > 0) || $0.isScanning }
@@ -69,6 +70,18 @@ struct QuickCleanView: View {
                 .padding(.bottom, 24)
             }
         }
+        .confirmationDialog(
+            "Delete \(viewModel.selectedDeveloperTargetIDs.count) \(viewModel.selectedDeveloperTargetIDs.count == 1 ? "folder" : "folders") for good?",
+            isPresented: $isConfirmingPermanentDelete,
+            titleVisibility: .visible
+        ) {
+            Button("Delete \(ByteFormatting.string(viewModel.selectedDeveloperBytes))", role: .destructive) {
+                Task { await viewModel.cleanSelectedDeveloperTargets(mode: .permanent) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("These files will not go to the Trash. You cannot get them back.")
+        }
     }
 
     private var summaryCard: some View {
@@ -105,6 +118,18 @@ struct QuickCleanView: View {
             }
 
             Spacer()
+
+            Menu {
+                Button("Delete Permanently…", role: .destructive) {
+                    isConfirmingPermanentDelete = true
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(selectedBytes == 0 || viewModel.isScanningDeveloperTargets)
 
             Button {
                 Task { await viewModel.cleanSelectedDeveloperTargets(mode: .trash) }
