@@ -185,16 +185,15 @@ struct BuildArtifactsView: View {
 
             VStack(alignment: .trailing, spacing: 8) {
                 HStack(spacing: 12) {
-                    Menu {
-                        Button("Delete Permanently…", role: .destructive) {
-                            isConfirmingPermanentDelete = true
-                        }
+                    Button(role: .destructive) {
+                        isConfirmingPermanentDelete = true
                     } label: {
-                        Image(systemName: "ellipsis.circle")
+                        Label("Delete", systemImage: "xmark.bin")
+                            .padding(.horizontal, 6)
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .controlSize(.large)
                     .disabled(selectedBytes == 0 || viewModel.isScanningBuildArtifacts)
 
                     Button {
