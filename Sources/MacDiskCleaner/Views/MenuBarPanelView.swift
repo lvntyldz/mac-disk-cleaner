@@ -29,6 +29,9 @@ struct MenuBarPanelView: View {
                     openDashboard(section: .autoClean)
                 }
                 updateRow
+                MenuBarRow(title: "GitHub Page", icon: "link") {
+                    NSWorkspace.shared.open(UpdateService.repositoryPage)
+                }
             }
 
             Divider()

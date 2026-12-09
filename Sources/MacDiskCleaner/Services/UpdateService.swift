@@ -41,6 +41,7 @@ final class UpdateService: ObservableObject {
 
     private var installedAppURL: URL { Bundle.main.bundleURL }
 
+    static let repositoryPage = URL(string: "https://github.com/lvntyldz/mac-disk-cleaner")!
     static let releasesPage = URL(string: "https://github.com/lvntyldz/mac-disk-cleaner/releases/latest")!
 
     /// Why this copy cannot update itself, in words for the user. nil when it can.
