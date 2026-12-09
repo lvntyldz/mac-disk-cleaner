@@ -72,6 +72,11 @@ struct MacDiskCleanerApp: App {
                     Task { await UpdateService.shared.checkForUpdatesAndReport() }
                 }
             }
+            CommandGroup(replacing: .help) {
+                Button("Mac Disk Cleaner on GitHub") {
+                    NSWorkspace.shared.open(UpdateService.repositoryPage)
+                }
+            }
         }
 
         MenuBarExtra {
