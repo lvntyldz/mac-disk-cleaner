@@ -110,8 +110,12 @@ struct DeveloperTargetResult: Identifiable, Hashable, Sendable {
     /// Set when the folder must not be deleted by this app. The user cleans it
     /// with this command instead (for example Docker's own prune command).
     var cleanCommand: String? = nil
+    /// Set for a folder that comes from Schedules, not from the built-in list.
+    /// Such a folder is emptied (its contents are removed), like the scheduled cleanup does.
+    var scheduleRuleID: UUID? = nil
 
     var isCommandOnly: Bool { cleanCommand != nil }
+    var isScheduledFolder: Bool { scheduleRuleID != nil }
 }
 
 enum DeletionMode: String, Codable, Sendable {

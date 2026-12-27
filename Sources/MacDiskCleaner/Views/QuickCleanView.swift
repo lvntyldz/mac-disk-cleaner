@@ -30,34 +30,25 @@ struct QuickCleanView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     summaryCard
 
-                    if !foundTargets.isEmpty {
-                        VStack(spacing: 0) {
-                            ForEach(Array(foundTargets.enumerated()), id: \.element.id) { index, target in
-                                if index > 0 { Divider().padding(.leading, 52) }
-                                DeveloperTargetRow(
-                                    target: target,
-                                    isSelected: viewModel.selectedDeveloperTargetIDs.contains(target.id),
-                                    isScheduled: viewModel.hasAutoCleanRule(for: target.path),
-                                    onToggle: { viewModel.toggleDeveloperTargetSelection(target) },
-                                    onLookInside: { viewModel.startExplorerScan(path: target.path) },
-                                    onSchedule: {
-                                        viewModel.addAutoCleanRule(
-                                            title: target.title,
-                                            path: target.path,
-                                            interval: .weekly,
-                                            minSizeBytes: AutoCleanMinSizeOption.gb1.rawValue
-                                        )
-                                        viewModel.selectedSection = .autoClean
-                                    },
-                                    onReveal: { DiskCleanupService.revealInFinder(path: target.path) }
-                                )
+                    if !builtInTargets.isEmpty {
+                        targetList(builtInTargets)
+                    }
+
+                    if !scheduledTargets.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("Your Scheduled Folders")
+                                    .font(.headline)
+                                Text("Clean them now without waiting. Only what is inside each folder is removed.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Edit Schedules") { viewModel.selectedSection = .autoClean }
+                                    .buttonStyle(.link)
+                                    .font(.caption)
                             }
+                            targetList(scheduledTargets)
                         }
-                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(Color.secondary.opacity(0.15))
-                        )
                     }
 
                     if !missingTargets.isEmpty && !viewModel.isScanningDeveloperTargets {
@@ -82,6 +73,49 @@ struct QuickCleanView: View {
         } message: {
             Text("These files will not go to the Trash. You cannot get them back.")
         }
+    }
+
+    private var builtInTargets: [DeveloperTargetResult] {
+        foundTargets.filter { !$0.isScheduledFolder }
+    }
+
+    private var scheduledTargets: [DeveloperTargetResult] {
+        foundTargets.filter(\.isScheduledFolder)
+    }
+
+    private func targetList(_ targets: [DeveloperTargetResult]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(targets.enumerated()), id: \.element.id) { index, target in
+                if index > 0 { Divider().padding(.leading, 52) }
+                DeveloperTargetRow(
+                    target: target,
+                    isSelected: viewModel.selectedDeveloperTargetIDs.contains(target.id),
+                    isScheduled: viewModel.hasAutoCleanRule(for: target.path),
+                    onToggle: { viewModel.toggleDeveloperTargetSelection(target) },
+                    onLookInside: { viewModel.startExplorerScan(path: target.path) },
+                    onSchedule: {
+                        // Already scheduled: only open Schedules, do not change the interval.
+                        guard !viewModel.hasAutoCleanRule(for: target.path) else {
+                            viewModel.selectedSection = .autoClean
+                            return
+                        }
+                        viewModel.addAutoCleanRule(
+                            title: target.title,
+                            path: target.path,
+                            interval: .weekly,
+                            minSizeBytes: AutoCleanMinSizeOption.gb1.rawValue
+                        )
+                        viewModel.selectedSection = .autoClean
+                    },
+                    onReveal: { DiskCleanupService.revealInFinder(path: target.path) }
+                )
+            }
+        }
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.secondary.opacity(0.15))
+        )
     }
 
     private var summaryCard: some View {
@@ -180,7 +214,7 @@ private struct DeveloperTargetRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(target.title)
-                    if !isSafe {
+                    if !isSafe && !target.isScheduledFolder {
                         SafetyBadgePill(level: target.assessment.level)
                     }
                 }
@@ -188,7 +222,7 @@ private struct DeveloperTargetRow: View {
                     if !runningApps.isEmpty {
                         Text("\(runningApps.joined(separator: ", ")) is open. Close it first for a clean result.")
                             .foregroundStyle(.orange)
-                    } else if isSafe {
+                    } else if isSafe || target.isScheduledFolder {
                         Text(target.subtitle)
                             .foregroundStyle(.secondary)
                     } else {

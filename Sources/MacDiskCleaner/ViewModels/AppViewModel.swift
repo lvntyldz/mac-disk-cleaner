@@ -285,12 +285,75 @@ final class AppViewModel: ObservableObject {
                 cleanCommand: cleanCommands[path]
             )
         }
+        syncScheduledDeveloperTargets()
+    }
+
+    /// Puts the folders from Schedules into the Clean Up list, so they can be cleaned by hand
+    /// without waiting. Folders that are already in the built-in list are not added twice.
+    func syncScheduledDeveloperTargets() {
+        let builtIn = developerTargets.filter { !$0.isScheduledFolder }
+        let builtInPaths = Set(builtIn.map { SafetyAdvisor.canonicalPath($0.path) })
+        let existing = Dictionary(
+            developerTargets.filter(\.isScheduledFolder).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        var scheduled: [DeveloperTargetResult] = []
+        var seen = builtInPaths
+        for rule in autoCleanRules {
+            let path = SafetyAdvisor.canonicalPath(rule.path)
+            guard !seen.contains(path), SafetyAdvisor.canSchedule(path: path) else { continue }
+            seen.insert(path)
+
+            let home = NSHomeDirectory()
+            let shortPath = path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
+            let state = rule.isEnabled ? rule.interval.title : "Paused"
+            var target = existing[path] ?? DeveloperTargetResult(
+                id: path,
+                title: rule.title,
+                subtitle: "",
+                path: path,
+                iconName: "calendar.badge.clock",
+                assessment: SafetyAdvisor.assess(path: path),
+                exists: FileManager.default.fileExists(atPath: path),
+                diskSize: autoCleanFolderSizes[rule.id] ?? 0,
+                itemCount: 0,
+                isScanning: false
+            )
+            target = DeveloperTargetResult(
+                id: target.id,
+                title: rule.title,
+                subtitle: "\(shortPath) · \(state)",
+                path: target.path,
+                iconName: target.iconName,
+                assessment: target.assessment,
+                exists: target.exists,
+                diskSize: target.diskSize,
+                itemCount: target.itemCount,
+                isScanning: target.isScanning,
+                scheduleRuleID: rule.id
+            )
+            scheduled.append(target)
+        }
+
+        developerTargets = builtIn + scheduled
+        let validIDs = Set(developerTargets.map(\.id))
+        selectedDeveloperTargetIDs = selectedDeveloperTargetIDs.intersection(validIDs)
+    }
+
+    /// Ticked by default after a scan: safe built-in caches, and every folder you scheduled
+    /// (you already chose to empty those automatically).
+    private func isSelectedByDefault(_ target: DeveloperTargetResult) -> Bool {
+        guard target.exists, target.diskSize > 0, !target.isCommandOnly else { return false }
+        if target.isScheduledFolder { return SafetyAdvisor.canSchedule(path: target.path) }
+        return target.assessment.level == .safe
     }
 
     func refreshDeveloperTargets() async {
         guard !isScanningDeveloperTargets else { return }
         isScanningDeveloperTargets = true
         refreshVolumeStatus()
+        syncScheduledDeveloperTargets()
 
         for index in developerTargets.indices {
             let path = developerTargets[index].path
@@ -334,7 +397,7 @@ final class AppViewModel: ObservableObject {
 
         selectedDeveloperTargetIDs = Set(
             developerTargets
-                .filter { $0.exists && $0.diskSize > 0 && $0.assessment.level == .safe && !$0.isCommandOnly }
+                .filter(isSelectedByDefault)
                 .map(\.id)
         )
 
@@ -345,7 +408,7 @@ final class AppViewModel: ObservableObject {
     func selectAllSafeDeveloperTargets() {
         selectedDeveloperTargetIDs = Set(
             developerTargets
-                .filter { $0.exists && $0.diskSize > 0 && $0.assessment.level == .safe && !$0.isCommandOnly }
+                .filter(isSelectedByDefault)
                 .map(\.id)
         )
     }
@@ -366,9 +429,21 @@ final class AppViewModel: ObservableObject {
         guard !targetsToClean.isEmpty else { return }
 
         var errors: [String] = []
+        var touchedRules = false
         for target in targetsToClean {
             do {
-                try DiskCleanupService.deleteItem(at: target.path, mode: mode)
+                if let ruleID = target.scheduleRuleID {
+                    // Scheduled folders are emptied, not removed, just like the scheduled cleanup.
+                    _ = try DiskCleanupService.cleanWatchedTarget(at: target.path, mode: mode)
+                    if let idx = autoCleanRules.firstIndex(where: { $0.id == ruleID }) {
+                        autoCleanRules[idx].lastCleanedAt = Date()
+                        autoCleanRules[idx].lastStatusNote = "+\(ByteFormatting.string(target.diskSize)) cleaned by hand"
+                        autoCleanRules[idx].totalFreedBytes += target.diskSize
+                        touchedRules = true
+                    }
+                } else {
+                    try DiskCleanupService.deleteItem(at: target.path, mode: mode)
+                }
                 let record = CleanupRecord(
                     timestamp: Date(),
                     name: target.title,
@@ -382,6 +457,11 @@ final class AppViewModel: ObservableObject {
             } catch {
                 errors.append("\(target.title): \(error.localizedDescription)")
             }
+        }
+
+        if touchedRules {
+            saveAutoCleanRules()
+            Task { await refreshAutoCleanFolderSizes() }
         }
 
         await refreshDeveloperTargets()
@@ -1158,5 +1238,6 @@ final class AppViewModel: ObservableObject {
 
     private func saveAutoCleanRules() {
         AutoCleanStore.saveRules(autoCleanRules)
+        syncScheduledDeveloperTargets()
     }
 }
