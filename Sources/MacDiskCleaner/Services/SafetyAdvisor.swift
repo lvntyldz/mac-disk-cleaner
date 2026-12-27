@@ -353,11 +353,29 @@ enum SafetyAdvisor {
         return personal.contains { path == $0 || path.hasPrefix($0 + "/") }
     }
 
+    /// macOS shows the same user files at two places: `/Users/me/...` and
+    /// `/System/Volumes/Data/Users/me/...` (the data volume, joined by firmlinks).
+    /// A scan of `/System/Volumes/Data` gives the second form, so we turn it into
+    /// the first one. Otherwise everything would look like part of `/System`.
+    static let dataVolumePrefix = "/System/Volumes/Data"
+
+    /// The path in the form the rest of the app uses: `~` expanded, no trailing
+    /// slash, and the data volume prefix removed.
+    static func canonicalPath(_ path: String) -> String {
+        normalize(path)
+    }
+
     private static func normalize(_ path: String) -> String {
         guard path != "/" else { return "/" }
         var cleaned = (path as NSString).expandingTildeInPath
         while cleaned.count > 1 && cleaned.hasSuffix("/") {
             cleaned.removeLast()
+        }
+        if cleaned == dataVolumePrefix {
+            return "/"
+        }
+        if cleaned.hasPrefix(dataVolumePrefix + "/") {
+            cleaned = String(cleaned.dropFirst(dataVolumePrefix.count))
         }
         return cleaned
     }

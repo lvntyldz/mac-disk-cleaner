@@ -894,33 +894,47 @@ final class AppViewModel: ObservableObject {
     }
 
     func hasAutoCleanRule(for path: String) -> Bool {
-        let expanded = (path as NSString).expandingTildeInPath
-        return autoCleanRules.contains { $0.path == expanded }
+        autoCleanRule(for: path) != nil
     }
 
+    func autoCleanRule(for path: String) -> AutoCleanRule? {
+        let canonical = SafetyAdvisor.canonicalPath(path)
+        return autoCleanRules.first { SafetyAdvisor.canonicalPath($0.path) == canonical }
+    }
+
+    /// Adds a folder to Schedules, or changes the interval if it is already there.
+    /// - Parameter openSchedules: when true, an existing rule opens the Schedules page.
+    /// - Returns: false if the folder cannot be scheduled.
+    @discardableResult
     func addAutoCleanRule(
         title: String? = nil,
         path: String,
         interval: AutoCleanInterval = .weekly,
         minSizeBytes: Int64 = AutoCleanMinSizeOption.gb1.rawValue,
-        mode: DeletionMode = .trash
-    ) {
-        let expanded = (path as NSString).expandingTildeInPath
+        mode: DeletionMode = .trash,
+        openSchedules: Bool = true,
+        showsAlert: Bool = true
+    ) -> Bool {
+        let expanded = SafetyAdvisor.canonicalPath(path)
         let assessment = SafetyAdvisor.assess(path: expanded)
         if !SafetyAdvisor.canSchedule(path: expanded) {
-            showAlert(
-                title: "This Folder Cannot Be Scheduled",
-                message: "The folder '\((expanded as NSString).lastPathComponent)' (\(assessment.category)) cannot be cleaned on a schedule. Locked items and your personal folders (Documents, Desktop, Pictures, Music, Movies) are never cleaned automatically."
-            )
-            return
+            if showsAlert {
+                showAlert(
+                    title: "This Folder Cannot Be Scheduled",
+                    message: "The folder '\((expanded as NSString).lastPathComponent)' (\(assessment.category)) cannot be cleaned on a schedule. Locked items and your personal folders (Documents, Desktop, Pictures, Music, Movies) are never cleaned automatically."
+                )
+            }
+            return false
         }
 
-        if let existingIndex = autoCleanRules.firstIndex(where: { $0.path == expanded }) {
+        if let existingIndex = autoCleanRules.firstIndex(where: { SafetyAdvisor.canonicalPath($0.path) == expanded }) {
             autoCleanRules[existingIndex].isEnabled = true
             autoCleanRules[existingIndex].interval = interval
             saveAutoCleanRules()
-            selectedSection = .autoClean
-            return
+            if openSchedules {
+                selectedSection = .autoClean
+            }
+            return true
         }
 
         let resolvedTitle = title ?? (expanded as NSString).lastPathComponent
@@ -943,6 +957,42 @@ final class AppViewModel: ObservableObject {
         saveAutoCleanRules()
         Task {
             await refreshAutoCleanFolderSizes()
+        }
+        return true
+    }
+
+    /// Adds every selected folder to Schedules with the same interval.
+    /// Files and folders that cannot be scheduled are skipped and listed in one alert.
+    func scheduleBasketFolders(interval: AutoCleanInterval) {
+        let nodes = basketItems.values.sorted { $0.path < $1.path }
+        var added = 0
+        var skipped: [String] = []
+        for node in nodes {
+            guard node.isDirectory else {
+                skipped.append(node.name)
+                continue
+            }
+            let ok = addAutoCleanRule(
+                title: node.name,
+                path: node.path,
+                interval: interval,
+                minSizeBytes: AutoCleanMinSizeOption.anySize.rawValue,
+                openSchedules: false,
+                showsAlert: false
+            )
+            if ok { added += 1 } else { skipped.append(node.name) }
+        }
+
+        if skipped.isEmpty {
+            clearBasket()
+            selectedSection = .autoClean
+        } else {
+            let list = skipped.prefix(8).joined(separator: "\n")
+            let more = skipped.count > 8 ? "\n…and \(skipped.count - 8) more" : ""
+            showAlert(
+                title: added > 0 ? "\(added) Folders Scheduled" : "Nothing Was Scheduled",
+                message: "These items were skipped. Only folders can be scheduled, and locked or personal folders are never cleaned automatically:\n\n\(list)\(more)"
+            )
         }
     }
 

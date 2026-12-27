@@ -139,7 +139,18 @@ struct ExplorerView: View {
                                 onDrillDown: { viewModel.drillInto(item) },
                                 onToggleBasket: { viewModel.toggleBasket(for: item) },
                                 onReveal: { DiskCleanupService.revealInFinder(path: item.path) },
-                                onTrash: { viewModel.deleteSingleNode(item, mode: .trash) }
+                                onTrash: { viewModel.deleteSingleNode(item, mode: .trash) },
+                                scheduledInterval: viewModel.autoCleanRule(for: item.path)?.interval,
+                                onSchedule: { interval in
+                                    viewModel.focusedNode = item
+                                    viewModel.addAutoCleanRule(
+                                        title: item.name,
+                                        path: item.path,
+                                        interval: interval,
+                                        minSizeBytes: AutoCleanMinSizeOption.anySize.rawValue,
+                                        openSchedules: false
+                                    )
+                                }
                             )
                         }
                     }
@@ -240,25 +251,16 @@ struct ExplorerView: View {
                         }
                         .disabled(isLocked || isScanRoot)
 
+                        if node.isDirectory {
+                            ScheduleMenu(node: node, viewModel: viewModel)
+                        }
+
                         Menu {
                             if node.isDirectory && node.path != viewModel.currentDirectoryPath {
                                 Button("Open Folder") { viewModel.drillInto(node) }
                             }
                             Button("Show in Finder") { DiskCleanupService.revealInFinder(path: node.path) }
                             Button("Open in Terminal") { DiskCleanupService.openInTerminal(path: node.path) }
-                            if node.isDirectory {
-                                Divider()
-                                Button(viewModel.hasAutoCleanRule(for: node.path) ? "Edit Schedule" : "Clean Every Week") {
-                                    viewModel.addAutoCleanRule(
-                                        title: node.name,
-                                        path: node.path,
-                                        interval: .weekly,
-                                        minSizeBytes: AutoCleanMinSizeOption.anySize.rawValue
-                                    )
-                                    viewModel.selectedSection = .autoClean
-                                }
-                                .disabled(!SafetyAdvisor.canSchedule(path: node.path))
-                            }
                         } label: {
                             Text("More")
                                 .frame(maxWidth: .infinity)
@@ -342,6 +344,12 @@ struct ExplorerView: View {
             Button("Clear") { viewModel.clearBasket() }
 
             Menu {
+                Menu("Schedule Selected Folders") {
+                    ForEach(AutoCleanInterval.allCases) { interval in
+                        Button(interval.title) { viewModel.scheduleBasketFolders(interval: interval) }
+                    }
+                }
+                Divider()
                 Button("Delete Permanently…", role: .destructive) {
                     isConfirmingPermanentBasketDelete = true
                 }
@@ -400,6 +408,8 @@ private struct ExplorerNodeRow: View {
     let onToggleBasket: () -> Void
     let onReveal: () -> Void
     let onTrash: () -> Void
+    let scheduledInterval: AutoCleanInterval?
+    let onSchedule: (AutoCleanInterval) -> Void
 
     var body: some View {
         let assessment = SafetyAdvisor.assess(path: node.path)
@@ -429,6 +439,13 @@ private struct ExplorerNodeRow: View {
 
             if assessment.level == .safe || assessment.level == .caution {
                 SafetyBadgePill(level: assessment.level)
+            }
+
+            if let scheduledInterval {
+                Image(systemName: "calendar.badge.clock")
+                    .font(.caption)
+                    .foregroundStyle(Color.accentColor)
+                    .help("Cleaned on a schedule: \(scheduledInterval.title)")
             }
 
             Spacer(minLength: 8)
@@ -476,6 +493,74 @@ private struct ExplorerNodeRow: View {
                 .disabled(isLocked)
             Button("Move to Trash", role: .destructive, action: onTrash)
                 .disabled(isLocked)
+            if node.isDirectory {
+                Divider()
+                Menu(scheduledInterval == nil ? "Schedule Cleanup" : "Change Schedule") {
+                    ForEach(AutoCleanInterval.allCases) { interval in
+                        Button {
+                            onSchedule(interval)
+                        } label: {
+                            if interval == scheduledInterval {
+                                Label(interval.title, systemImage: "checkmark")
+                            } else {
+                                Text(interval.title)
+                            }
+                        }
+                    }
+                }
+                .disabled(!SafetyAdvisor.canSchedule(path: node.path))
+            }
         }
+    }
+}
+
+/// The "Schedule Cleanup" button in the inspector. It adds the folder to
+/// Schedules with the chosen interval, or shows the schedule it already has.
+private struct ScheduleMenu: View {
+    let node: DiskNode
+    @ObservedObject var viewModel: AppViewModel
+
+    var body: some View {
+        let rule = viewModel.autoCleanRule(for: node.path)
+        let canSchedule = SafetyAdvisor.canSchedule(path: node.path)
+
+        Menu {
+            Section("Empty this folder") {
+                ForEach(AutoCleanInterval.allCases) { interval in
+                    Button {
+                        viewModel.addAutoCleanRule(
+                            title: node.name,
+                            path: node.path,
+                            interval: interval,
+                            minSizeBytes: AutoCleanMinSizeOption.anySize.rawValue,
+                            openSchedules: false
+                        )
+                    } label: {
+                        if interval == rule?.interval {
+                            Label(interval.title, systemImage: "checkmark")
+                        } else {
+                            Text(interval.title)
+                        }
+                    }
+                }
+            }
+            if let rule {
+                Divider()
+                Button("Open in Schedules") { viewModel.selectedSection = .autoClean }
+                Button("Remove from Schedules", role: .destructive) {
+                    viewModel.removeAutoCleanRule(id: rule.id)
+                }
+            }
+        } label: {
+            Label(
+                rule.map { "Scheduled · \($0.interval.title)" } ?? "Schedule Cleanup",
+                systemImage: rule == nil ? "calendar.badge.plus" : "calendar.badge.clock"
+            )
+            .frame(maxWidth: .infinity)
+        }
+        .disabled(!canSchedule)
+        .help(canSchedule
+              ? "Empty this folder again and again on a schedule"
+              : "Locked and personal folders cannot be cleaned on a schedule")
     }
 }
